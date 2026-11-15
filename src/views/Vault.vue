@@ -2760,9 +2760,12 @@ const conflict = computed(() => vault.conflicts[0] ?? null)
 </template>
 
 <style scoped>
-/* 目录树上下渐隐：滚动的内容在两头淡出（遮罩，不受背景色影响） */
+/*
+  目录树底部渐隐：滚动的内容在底下淡出（遮罩，不受背景色影响）。
+  顶部原来也渐隐，第一行（往往就是第一个文件夹）总是半透明的，2026-11-14 用户要求去掉
+*/
 .fade-y {
-  mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%);
 }
 
 .menu-row {
