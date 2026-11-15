@@ -162,6 +162,8 @@ const rows = computed<Row[]>(() => {
  * 现在和 VSCode 一个规矩:点谁就往谁那儿建,点空白处就回库根。
  */
 const selected = ref('')
+/** 右键落在哪一行（null = 空白处）。整棵树共用一个右键菜单，靠它决定菜单内容 */
+const ctxEntry = ref<Entry | null>(null)
 
 /** 新建落在哪个目录:选中文件夹就是它自己,选中文件就是它所在那层 */
 const targetDir = computed(() => {
@@ -1630,9 +1632,12 @@ const conflict = computed(() => vault.conflicts[0] ?? null)
 
         <!-- 树 -->
         <!--
-          整块树区域套一层右键菜单:右键落在**空白处**时新建到库根。
-          落在某一行上时,那一行自己的 ContextMenu 会先接住(事件从内往外冒),
-          所以两套菜单不会打架。
+          整棵树只有这一个右键菜单（2026-11-14 改）：右键落在哪一行，菜单就是那一行的；
+          落在空白处就是「新建到库根」。
+
+          以前每一行各套一个 ContextMenu 组件，展开一个几十上百项的文件夹就要一口气
+          挂上几十上百个菜单组件，点开文件夹会顿一下（用户报「展开有点卡」）。
+          捕获阶段先清空 ctxEntry，行自己的 contextmenu 冒泡时再填上，空白处自然就是 null。
         -->
         <ContextMenu v-else>
           <ContextMenuTrigger as-child>
@@ -1641,15 +1646,15 @@ const conflict = computed(() => vault.conflicts[0] ?? null)
           .self 不能少:行的点击会冒泡到这里,不加的话选中刚设好就被这一句清掉,
           表现是「点了文件夹,新建还是建到库根」——和没做这个功能一模一样。
         -->
-        <div ref="treeBox" @click.self="selected = ''"
+        <div ref="treeBox" @click.self="selected = ''" @contextmenu.capture="ctxEntry = null"
           class="fade-y flex-1 min-h-0 overflow-y-auto px-0.5 pb-2.5"
           :style="{
             outline: dropTarget === '__root__' ? '2px solid ' + settings.vaultAccent : '',
             outlineOffset: '-2px', borderRadius: '6px',
           }">
-          <ContextMenu v-for="r in rows" :key="r.entry.path">
-            <ContextMenuTrigger as-child>
-              <button @click="onRowClick(r.entry)" @dblclick="onRowDblClick(r.entry)"
+              <button v-for="r in rows" :key="r.entry.path"
+                @click="onRowClick(r.entry)" @dblclick="onRowDblClick(r.entry)"
+                @contextmenu="ctxEntry = r.entry"
                 @pointerdown="onRowDown($event, r.entry)"
                 :data-path="r.entry.path" :data-dir="r.entry.isDir ? '1' : ''"
                 :style="{
@@ -1696,55 +1701,52 @@ const conflict = computed(() => vault.conflicts[0] ?? null)
                 <!-- 有未保存改动的文件标一个点 -->
                 <span v-if="dirtyPaths.has(r.entry.path)" class="size-1.5 rounded-full bg-amber-500 shrink-0 ml-auto" />
               </button>
-            </ContextMenuTrigger>
-
-            <ContextMenuContent class="w-auto min-w-44 whitespace-nowrap"
-              @close-auto-focus="menuFocus.onCloseAutoFocus">
-              <ContextMenuItem v-if="r.entry.isDir" @select="newIn(r.entry.path, false)">
-                <span class="icon-[lucide--file-plus] w-4 h-4 mr-2" />{{ t('vault.newNote') }}
-              </ContextMenuItem>
-              <ContextMenuItem v-if="r.entry.isDir" @select="newIn(r.entry.path, true)">
-                <span class="icon-[lucide--folder-plus] w-4 h-4 mr-2" />{{ t('vault.newFolder') }}
-              </ContextMenuItem>
-              <ContextMenuSeparator v-if="r.entry.isDir" />
-              <ContextMenuItem @select="copyPath(r.entry.path)">
-                <span class="icon-[lucide--copy] w-4 h-4 mr-2" />{{ t('vault.copyPath') }}
-              </ContextMenuItem>
-              <ContextMenuItem @select="revealEntry(r.entry.path)">
-                <span class="icon-[lucide--external-link] w-4 h-4 mr-2" />{{ t('vault.reveal') }}
-              </ContextMenuItem>
-              <!--
-                这三个是「针对某个文件」的操作,以前只在右上角 ⋯ 菜单里。
-                画布页没有顶栏(整张画要铺满),那边就够不着了 ——
-                何况它们本来就该在文件身上,右键点谁就是谁的。
-              -->
-              <template v-if="!r.entry.isDir">
-                <ContextMenuSeparator />
-                <ContextMenuItem @select="openBacklinks(r.entry.path)">
-                  <span class="icon-[lucide--link] w-4 h-4 mr-2" />{{ t('vault.backlinks') }}
-                </ContextMenuItem>
-                <ContextMenuItem @select="openHistory(r.entry.path)">
-                  <span class="icon-[lucide--history] w-4 h-4 mr-2" />{{ t('vault.history') }}
-                </ContextMenuItem>
-                <ContextMenuItem @select="openInfo(r.entry.path)">
-                  <span class="icon-[lucide--info] w-4 h-4 mr-2" />{{ t('vault.fileInfo') }}
-                </ContextMenuItem>
-              </template>
-              <ContextMenuSeparator />
-              <!-- 树里的重命名走原地改名;弹窗那套只留给右上角更多菜单 -->
-              <ContextMenuItem @select="startInline(r.entry.path, r.entry.name)">
-                <span class="icon-[lucide--pencil] w-4 h-4 mr-2" />{{ t('vault.rename') }}
-              </ContextMenuItem>
-              <ContextMenuItem @select="askDelete(r.entry)" class="text-destructive focus:text-destructive">
-                <span class="icon-[lucide--trash-2] w-4 h-4 mr-2" />{{ t('vault.delete') }}
-              </ContextMenuItem>
-            </ContextMenuContent>
-          </ContextMenu>
         </div>
 
           </ContextMenuTrigger>
           <ContextMenuContent class="w-auto min-w-44 whitespace-nowrap"
             @close-auto-focus="menuFocus.onCloseAutoFocus">
+            <template v-if="ctxEntry">
+            <ContextMenuItem v-if="ctxEntry!.isDir" @select="newIn(ctxEntry!.path, false)">
+              <span class="icon-[lucide--file-plus] w-4 h-4 mr-2" />{{ t('vault.newNote') }}
+            </ContextMenuItem>
+            <ContextMenuItem v-if="ctxEntry!.isDir" @select="newIn(ctxEntry!.path, true)">
+              <span class="icon-[lucide--folder-plus] w-4 h-4 mr-2" />{{ t('vault.newFolder') }}
+            </ContextMenuItem>
+            <ContextMenuSeparator v-if="ctxEntry!.isDir" />
+            <ContextMenuItem @select="copyPath(ctxEntry!.path)">
+              <span class="icon-[lucide--copy] w-4 h-4 mr-2" />{{ t('vault.copyPath') }}
+            </ContextMenuItem>
+            <ContextMenuItem @select="revealEntry(ctxEntry!.path)">
+              <span class="icon-[lucide--external-link] w-4 h-4 mr-2" />{{ t('vault.reveal') }}
+            </ContextMenuItem>
+            <!--
+              这三个是「针对某个文件」的操作,以前只在右上角 ⋯ 菜单里。
+              画布页没有顶栏(整张画要铺满),那边就够不着了 ——
+              何况它们本来就该在文件身上,右键点谁就是谁的。
+            -->
+            <template v-if="!ctxEntry!.isDir">
+              <ContextMenuSeparator />
+              <ContextMenuItem @select="openBacklinks(ctxEntry!.path)">
+                <span class="icon-[lucide--link] w-4 h-4 mr-2" />{{ t('vault.backlinks') }}
+              </ContextMenuItem>
+              <ContextMenuItem @select="openHistory(ctxEntry!.path)">
+                <span class="icon-[lucide--history] w-4 h-4 mr-2" />{{ t('vault.history') }}
+              </ContextMenuItem>
+              <ContextMenuItem @select="openInfo(ctxEntry!.path)">
+                <span class="icon-[lucide--info] w-4 h-4 mr-2" />{{ t('vault.fileInfo') }}
+              </ContextMenuItem>
+            </template>
+            <ContextMenuSeparator />
+            <!-- 树里的重命名走原地改名;弹窗那套只留给右上角更多菜单 -->
+            <ContextMenuItem @select="startInline(ctxEntry!.path, ctxEntry!.name)">
+              <span class="icon-[lucide--pencil] w-4 h-4 mr-2" />{{ t('vault.rename') }}
+            </ContextMenuItem>
+            <ContextMenuItem @select="askDelete(ctxEntry!)" class="text-destructive focus:text-destructive">
+              <span class="icon-[lucide--trash-2] w-4 h-4 mr-2" />{{ t('vault.delete') }}
+            </ContextMenuItem>
+            </template>
+            <template v-else>
             <ContextMenuItem @select="newAt('note')">
               <span class="icon-[lucide--file-plus] w-4 h-4 mr-2" />{{ t('vault.newNote') }}
             </ContextMenuItem>
@@ -1758,6 +1760,7 @@ const conflict = computed(() => vault.conflicts[0] ?? null)
             <ContextMenuItem @select="newAt('canvas')">
               <span class="icon-[lucide--shapes] w-4 h-4 mr-2" />{{ t('vault.newCanvas') }}
             </ContextMenuItem>
+            </template>
           </ContextMenuContent>
         </ContextMenu>
 

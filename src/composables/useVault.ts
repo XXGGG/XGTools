@@ -384,14 +384,13 @@ export async function refreshDir(rel: string) {
 }
 
 export async function toggleDir(rel: string) {
-  if (vault.expanded.has(rel)) {
-    vault.expanded.delete(rel)
-  } else {
-    vault.expanded.add(rel)
-    if (!vault.children[rel]) await refreshDir(rel)
-  }
-  // Set 不是深响应的,换个新实例才能触发渲染
+  const opening = !vault.expanded.has(rel)
+  if (opening) vault.expanded.add(rel)
+  else vault.expanded.delete(rel)
+  // Set 不是深响应的,换个新实例才能触发渲染。
+  // 先把文件夹图标翻成「打开」再去读子项 —— 原来要等读完才翻，点下去那一下像没反应
   vault.expanded = new Set(vault.expanded)
+  if (opening && !vault.children[rel]) await refreshDir(rel)
 }
 
 export function collapseAll() {
