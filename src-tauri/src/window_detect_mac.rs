@@ -26,6 +26,21 @@ pub struct WindowElement {
     pub z_order: u32,
 }
 
+/// macOS 窗口的系统圆角(CSS 像素)
+const WINDOW_RADIUS: f64 = 12.0;
+/// MacBook 内建屏四角的圆角(CSS 像素,即逻辑点)。实测对着屏幕边缘调出来的值
+pub const SCREEN_RADIUS: f64 = 10.0;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGDisplayIsBuiltin(display: u32) -> u32;
+}
+
+/// 这块屏是不是笔记本自带的那块(圆角屏)
+pub fn is_builtin(display_id: u32) -> bool {
+    unsafe { CGDisplayIsBuiltin(display_id) != 0 }
+}
+
 /// Windows 版要一条专门的 COM 线程；这里没有，留个空壳让 lib.rs 的 `.manage()` 不用分平台
 pub struct ComThread;
 
@@ -85,11 +100,35 @@ pub async fn get_visible_windows() -> Result<Vec<WindowElement>, String> {
                         max_y: s(w.y() as f64 + w.height() as f64),
                     },
                     window_id: w.id(),
-                    corner_radius: 10.0 * scale,
+                    // CSS 像素(前端画框时自己乘缩放)。macOS 窗口的系统圆角大约这么大
+                    corner_radius: WINDOW_RADIUS,
                     z_order: 0,
                 }
             })
             .collect();
+        /*
+            整块屏也当一个「窗口」放在最底层:鼠标落在桌面上(没有窗口)时吸附到整屏。
+            MacBook 自带屏的四个角是圆的,整屏截图要是按直角裁,四个角上会多出屏幕上
+            根本看不见的那几个像素、选框也和屏幕边缘对不上 —— 所以内建屏给它屏幕的圆角,
+            外接显示器是直角就给 0。
+        */
+        if let Ok(ms) = xcap::Monitor::all() {
+            if let Some(m) = ms.into_iter().find(|m| m.is_primary()) {
+                let sf = m.scale_factor() as f64;
+                let p = |v: f64| (v * sf).round() as i32;
+                out.push(WindowElement {
+                    element_rect: ElementRect {
+                        min_x: p(m.x() as f64),
+                        min_y: p(m.y() as f64),
+                        max_x: p(m.x() as f64 + m.width() as f64),
+                        max_y: p(m.y() as f64 + m.height() as f64),
+                    },
+                    window_id: 0,
+                    corner_radius: if is_builtin(m.id()) { SCREEN_RADIUS } else { 0.0 },
+                    z_order: 0,
+                });
+            }
+        }
         for (i, r) in out.iter_mut().enumerate() {
             r.z_order = i as u32;
         }

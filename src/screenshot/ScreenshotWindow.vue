@@ -711,10 +711,12 @@ function drawAnnotations() {
 // ============ 窗口圆角裁剪 ============
 
 /** 如果是窗口吸附且有圆角，用 roundRect clip 裁剪，圆角外变透明 */
-function applyCornerRadiusClip(srcCanvas: HTMLCanvasElement, cornerRadius: number, sf: number): HTMLCanvasElement {
-  if (cornerRadius <= 0) return srcCanvas
+function applyCornerRadiusClip(srcCanvas: HTMLCanvasElement, cornerRadius: number | number[], sf: number): HTMLCanvasElement {
+  // 可以是一个数(四角一样),也可以是四个角各自的圆角(贴着 MacBook 圆角屏的那几个角才圆)
+  const list = Array.isArray(cornerRadius) ? cornerRadius : [cornerRadius]
+  if (list.every((v) => v <= 0)) return srcCanvas
 
-  const cr = Math.round(cornerRadius * sf)
+  const cr = list.map((v) => Math.round(v * sf))
   const w = srcCanvas.width
   const h = srcCanvas.height
 
@@ -877,7 +879,7 @@ async function copyToClipboard() {
   cropCtx.restore()
 
   // 窗口圆角裁剪
-  const croppedCanvas = applyCornerRadiusClip(cropCanvas, selMgr.snapCornerRadius, sf)
+  const croppedCanvas = applyCornerRadiusClip(cropCanvas, selMgr.cornerRadii(), sf)
 
   // 背景投影处理
   const finalCanvas = await applyBgShadowIfEnabled(croppedCanvas, selMgr.snapCornerRadius)
@@ -945,7 +947,7 @@ async function saveToFile(fast = false) {
   cropCtx.restore()
 
   // 窗口圆角裁剪
-  const croppedCanvas = applyCornerRadiusClip(cropCanvas, selMgr.snapCornerRadius, sf)
+  const croppedCanvas = applyCornerRadiusClip(cropCanvas, selMgr.cornerRadii(), sf)
 
   // 背景投影处理
   const finalCanvas = await applyBgShadowIfEnabled(croppedCanvas, selMgr.snapCornerRadius)

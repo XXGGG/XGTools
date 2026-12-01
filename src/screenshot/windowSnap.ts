@@ -46,6 +46,11 @@ export class WindowSnapManager {
   private windowCornerRadii: number[] = []
   /** 窗口 z 序（与 windowElements 平行,0 = 最顶层） */
   private windowZ: number[] = []
+  /**
+   * 屏幕本身的圆角（CSS px）。MacBook 自带屏四个角是圆的,后端把整块屏当成
+   * window_id = 0 的「窗口」一起给过来(见 window_detect_mac.rs);Windows 没有这一项,恒为 0
+   */
+  screenCornerRadius = 0
 
   /**
    * 像素级抓框器,截屏后由外面喂好一帧再挂上来。
@@ -125,6 +130,7 @@ export class WindowSnapManager {
     this.windowElements = []
     this.windowCornerRadii = []
     this.windowZ = []
+    this.screenCornerRadius = windowElements.find((we) => we.window_id === 0)?.corner_radius ?? 0
     windowElements.forEach((we) => {
       this.windowElements.push(we.element_rect)
       this.windowCornerRadii.push(we.corner_radius)

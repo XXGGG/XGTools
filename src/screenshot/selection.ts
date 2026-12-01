@@ -292,6 +292,29 @@ export class SelectionManager {
     return 'crosshair'
   }
 
+  /**
+   * 选区四个角各自的圆角（CSS px,顺序同 roundRect:左上、右上、右下、左下）。
+   *
+   * - 吸附到窗口:四个角都是窗口圆角
+   * - 手动拖选:平时全是直角;但在 MacBook 的圆角屏上,哪个角贴着屏幕的角,
+   *   那个角就跟着屏幕圆 —— 不然整屏截图四个角会多出屏幕上根本看不见的像素,
+   *   选框也和屏幕边对不上
+   */
+  cornerRadii(): [number, number, number, number] {
+    if (this.isSnapped && this.snapCornerRadius > 0) {
+      const r = this.snapCornerRadius
+      return [r, r, r, r]
+    }
+    const sr = this.windowSnap?.screenCornerRadius ?? 0
+    const { x, y, w, h } = this.rect
+    if (sr <= 0 || w <= 0 || h <= 0) return [0, 0, 0, 0]
+    const W = this.overlayCanvas.width / this.scaleFactor
+    const H = this.overlayCanvas.height / this.scaleFactor
+    const near = (a: number, b: number) => Math.abs(a - b) <= 1
+    const L = near(x, 0), T = near(y, 0), R = near(x + w, W), B = near(y + h, H)
+    return [L && T ? sr : 0, R && T ? sr : 0, R && B ? sr : 0, L && B ? sr : 0]
+  }
+
   // ============ 绘制 ============
 
   draw() {
@@ -318,13 +341,31 @@ export class SelectionManager {
       const pw = r.w * sf
       const ph = r.h * sf
 
-      // 清除选区遮罩（显示原图）
-      ctx.clearRect(px, py, pw, ph)
+      const radii = this.cornerRadii().map((v) => v * sf)
+      const rounded = radii.some((v) => v > 0)
+
+      // 清除选区遮罩（显示原图）;有圆角时圆角外面的遮罩留着
+      if (rounded) {
+        ctx.save()
+        ctx.beginPath()
+        ctx.roundRect(px, py, pw, ph, radii)
+        ctx.clip()
+        ctx.clearRect(px, py, pw, ph)
+        ctx.restore()
+      } else {
+        ctx.clearRect(px, py, pw, ph)
+      }
 
       // 选区边框
       ctx.strokeStyle = S.borderColor
       ctx.lineWidth = S.borderWidth * sf
-      ctx.strokeRect(px, py, pw, ph)
+      if (rounded) {
+        ctx.beginPath()
+        ctx.roundRect(px, py, pw, ph, radii)
+        ctx.stroke()
+      } else {
+        ctx.strokeRect(px, py, pw, ph)
+      }
 
       // 控制点
       this.drawControlPoints(ctx, px, py, pw, ph, sf)
