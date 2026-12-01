@@ -7860,7 +7860,7 @@ dependencies = [
 
 [[package]]
 name = "xgtools"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "arboard",
  "atree",
@@ -7871,7 +7871,6 @@ dependencies = [
  "futures-util",
  "image",
  "lnk",
- "memchr",
  "notify",
  "num_cpus",
  "ort",
