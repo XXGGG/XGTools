@@ -5,6 +5,9 @@ import type { Messages } from './index'
  * 类型是 Messages（叶子已放宽成 string），所以这里不必逐字等于中文原文，
  * 但结构仍被严格校验 —— 少一个键、多一个键、层级写错都会编译不过。
  */
+/** macOS 上把「Windows 自带」「资源管理器」这类词换成 Mac 的叫法 */
+const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac')
+
 export const en: Messages = {
   nav: {
     vault: 'Notes',
@@ -541,7 +544,7 @@ export const en: Messages = {
   },
   dock: {
     emptyTitle: 'No apps in the launcher yet',
-    emptyHint: 'Add them under Launcher → Apps, or scan your Start menu',
+    emptyHint: IS_MAC ? 'Add them under Launcher → Apps, or scan your Applications folder' : 'Add them under Launcher → Apps, or scan your Start menu',
     tabLauncher: 'Launcher',
     tabGeneral: 'General',
     tabApps: 'Apps',
@@ -618,8 +621,8 @@ export const en: Messages = {
     addApp: 'Add an app',
     editApp: 'Edit app',
     manualAdd: 'Add manually',
-    startMenu: 'Start menu',
-    startMenuApps: 'Start menu apps',
+    startMenu: IS_MAC ? 'Applications' : 'Start menu',
+    startMenuApps: IS_MAC ? 'Applications' : 'Start menu apps',
     scan: 'Scan',
     scanning: 'Scanning…',
     scanHint: 'Click Scan to find installed apps',
@@ -675,7 +678,7 @@ export const en: Messages = {
     removeRoot: 'Remove this workspace',
     newFolder: 'New folder',
     newFolderName: 'New folder',
-    reveal: 'Show in Explorer',
+    reveal: IS_MAC ? 'Show in Finder' : 'Show in Explorer',
     copyPath: 'Copy path',
     pathCopied: 'Path copied',
     rename: 'Rename',
@@ -714,7 +717,7 @@ export const en: Messages = {
     catAll: 'All',
     catMine: 'Installed by me',
     catXgtools: 'From this library',
-    catWindows: 'Windows built-in',
+    catWindows: IS_MAC ? 'System built-in' : 'Windows built-in',
     catMachine: 'All users',
     catDisabled: 'Disabled',
     catTrash: 'Recycle area',
@@ -734,7 +737,7 @@ export const en: Messages = {
     tier_open: 'Safe to use',
     tier_free: 'Free, not open',
     tier_unknown: 'Unknown',
-    tier_system: 'Windows built-in',
+    tier_system: IS_MAC ? 'System built-in' : 'Windows built-in',
     tier_paid: 'Needs a license',
     samplePlaceholder: 'Type a line to preview it in every font',
     onlySafe: 'Safe to use only',
@@ -769,7 +772,7 @@ export const en: Messages = {
     copyName: 'Copy font name',
     drag: 'Hold to drag out (Godot, Photoshop…)',
     fail: 'This font can’t be drawn here',
-    src_windows: 'Windows',
+    src_windows: IS_MAC ? 'macOS' : 'Windows',
     src_machine: 'All users',
     src_user: 'Mine',
     src_xgcut: 'XGCut',
@@ -841,7 +844,7 @@ export const en: Messages = {
     disableTip: 'Disable keeps the files but hides the font from apps. Restart those apps to see the change',
     uninstall: 'Uninstall',
     readOnly: 'View only',
-    readOnlyTip: 'Installed for all users (built into Windows or added by another app). Changing it needs admin rights',
+    readOnlyTip: IS_MAC ? 'Installed for all users (built into macOS or added by another app). Read-only here' : 'Installed for all users (built into Windows or added by another app). Changing it needs admin rights',
     installTip: 'Installs for you only, no admin needed. Restart CapCut, Resolve or Photoshop to see it',
     uninstallTitle: 'Uninstall "{name}"?',
     uninstallBody: 'Files move to the recycle area and can be restored anytime. Close Photoshop or CapCut first if they have it open.',

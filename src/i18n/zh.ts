@@ -1,3 +1,6 @@
+/** macOS 上把「Windows 自带」「资源管理器」这类词换成 Mac 的叫法 */
+const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac')
+
 /** 中文文案。这份是基准 —— en.ts 的结构必须与它一致，缺键会回退到这里。 */
 export const zh = {
   nav: {
@@ -310,7 +313,7 @@ export const zh = {
     canvasBroken: '这个画布文件的结构不认识，没敢往里写',
     notEditable: '这个格式还不能在这里编辑',
     copyPath: '复制路径',
-    reveal: '在文件资源管理器中显示',
+    reveal: IS_MAC ? '在访达中显示' : '在文件资源管理器中显示',
     rename: '重命名',
     delete: '删除',
     deleteTitle: '要删除「{name}」吗？',
@@ -535,7 +538,7 @@ export const zh = {
   },
   dock: {
     emptyTitle: '启动台里还没有应用',
-    emptyHint: '到「启动台 → 应用管理」里添加，或从开始菜单扫一批进来',
+    emptyHint: IS_MAC ? '到「启动台 → 应用管理」里添加，或从「应用程序」扫一批进来' : '到「启动台 → 应用管理」里添加，或从开始菜单扫一批进来',
     tabLauncher: '启动台',
     tabGeneral: '通用设置',
     tabApps: '应用管理',
@@ -612,8 +615,8 @@ export const zh = {
     addApp: '添加应用',
     editApp: '编辑应用',
     manualAdd: '手动添加',
-    startMenu: '开始菜单',
-    startMenuApps: '开始菜单应用',
+    startMenu: IS_MAC ? '应用程序' : '开始菜单',
+    startMenuApps: IS_MAC ? '应用程序' : '开始菜单应用',
     scan: '扫描',
     scanning: '扫描中…',
     scanHint: '点击「扫描」检测已安装的应用',
@@ -669,7 +672,7 @@ export const zh = {
     removeRoot: '移除这个工作区',
     newFolder: '新建文件夹',
     newFolderName: '新建文件夹',
-    reveal: '在资源管理器中显示',
+    reveal: IS_MAC ? '在访达中显示' : '在资源管理器中显示',
     copyPath: '复制路径',
     pathCopied: '路径已复制',
     rename: '重命名',
@@ -709,7 +712,7 @@ export const zh = {
     catAll: '全部',
     catMine: '我装的',
     catXgtools: '字体库装的',
-    catWindows: 'Windows 自带',
+    catWindows: IS_MAC ? '系统自带' : 'Windows 自带',
     catMachine: '装给全机的',
     catDisabled: '已停用',
     catTrash: '回收区',
@@ -729,7 +732,7 @@ export const zh = {
     tier_open: '放心商用',
     tier_free: '免费·不开源',
     tier_unknown: '认不出',
-    tier_system: 'Windows 自带',
+    tier_system: IS_MAC ? '系统自带' : 'Windows 自带',
     tier_paid: '要授权',
     // 顶栏
     samplePlaceholder: '打一句话，所有字体一起换成这句',
@@ -766,7 +769,7 @@ export const zh = {
     copyName: '复制字体名',
     drag: '按住拖出去（Godot、PS 都接得住）',
     fail: '这款在页面上画不出来',
-    src_windows: 'Windows',
+    src_windows: IS_MAC ? 'macOS' : 'Windows',
     src_machine: '全机',
     src_user: '我装的',
     src_xgcut: 'XGCut',
@@ -841,7 +844,7 @@ export const zh = {
     disableTip: '停用：文件不删，只是让 PS、剪映暂时看不到它。重开那些软件才生效',
     uninstall: '卸载',
     readOnly: '只看不动',
-    readOnlyTip: '这款是装给整台电脑的（Windows 自带的，或者装软件时带进来的），动它要管理员权限',
+    readOnlyTip: IS_MAC ? '这款是装给整台电脑的（系统自带的，或者装软件时带进来的），这里只看不动' : '这款是装给整台电脑的（Windows 自带的，或者装软件时带进来的），动它要管理员权限',
     installTip: '只装给自己，不要管理员权限。装好后剪映、达芬奇、PS 要重开才认得',
     // 确认
     uninstallTitle: '卸载「{name}」？',
