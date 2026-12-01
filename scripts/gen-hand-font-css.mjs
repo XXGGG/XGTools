@@ -139,6 +139,8 @@ const out = `/*
 ${rules.join('\n\n')}
 `
 
+// 新克隆下来的仓库里没有 public/fonts(里面的生成物都被 .gitignore 挡掉了),先建
+mkdirSync('public/fonts', { recursive: true })
 writeFileSync('public/fonts/handwriting.css', out, 'utf8')
 console.log(`写好了 public/fonts/handwriting.css —— ${rules.length} 条 @font-face`)
 for (const [family, list] of faces) console.log(`  ${family}: ${list.length} 片`)
