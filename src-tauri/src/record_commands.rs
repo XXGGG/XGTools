@@ -194,6 +194,8 @@ pub async fn start_recording(
             "-thread_queue_size".into(), "1024".into(),
             "-framerate".into(), fps.to_string(),
             "-capture_cursor".into(), "1".into(),
+            // 屏幕只给这几种格式,不指定的话 ffmpeg 每次先试 yuv420p 被拒再退回来,白打一屏警告
+            "-pixel_format".into(), "uyvy422".into(),
             "-i".into(), format!("{screen}:none"),
         ];
         (args, format!("crop={w}:{h}:{}:{}", x - ox, y - oy))
@@ -219,8 +221,9 @@ pub async fn start_recording(
             "-i".into(), pipe.clone(),
         ]);
     }
+    // avfoundation 报上来的帧率是个离谱的大数,不钉住输出帧率 x264 会按它算级别(实测 MB rate 超限警告)
     #[cfg(not(windows))]
-    args.extend(["-vf".into(), crop]);
+    args.extend(["-vf".into(), crop, "-r".into(), fps.to_string()]);
     args.extend([
         "-c:v".into(), "libx264".into(),
         "-preset".into(), "veryfast".into(),
