@@ -36,6 +36,20 @@ pub fn start(app: &AppHandle) {
     }
 }
 
+/// macOS 的菜单栏图标用「模板图」:只给一张黑色的,系统按菜单栏深浅自己反色,不用盯着主题切
+#[cfg(target_os = "macos")]
+fn apply(app: &AppHandle, light: bool) {
+    let _ = light;
+    // 菜单栏只认剪影(只看透明度),带底板的那两张会变成一整块方糖,所以单独用口袋形状那张
+    const MAC_TEMPLATE: &[u8] = include_bytes!("../icons/tray-mac-template.png");
+    let _ = BLACK;
+    if let (Some(t), Ok(img)) = (app.tray_by_id(TRAY_ID), Image::from_bytes(MAC_TEMPLATE)) {
+        let _ = t.set_icon(Some(img));
+        let _ = t.set_icon_as_template(true);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 fn apply(app: &AppHandle, light: bool) {
     let Ok(img) = Image::from_bytes(if light { BLACK } else { WHITE }) else {
         return;

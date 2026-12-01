@@ -64,6 +64,10 @@ pub struct RecordStatus {
 // ─── 工具 ──────────────────────────────────────
 
 pub(crate) fn ffmpeg_path(app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(not(windows))]
+    return crate::convert_commands::find_ff_bin(app, "ffmpeg")
+        .ok_or_else(|| "没找到 ffmpeg。在终端里跑 brew install ffmpeg 装一个".into());
+    #[allow(unreachable_code)]
     let dir = app
         .path()
         .resource_dir()
@@ -160,6 +164,7 @@ pub async fn start_recording(
         None
     };
 
+    #[cfg(windows)]
     let mut args: Vec<String> = vec![
         "-hide_banner".into(),
         "-loglevel".into(), "warning".into(),
@@ -173,6 +178,26 @@ pub async fn start_recording(
         "-draw_mouse".into(), "1".into(),
         "-i".into(), "desktop".into(),
     ];
+    /*
+        macOS 没有 gdigrab,抓屏是 avfoundation。它只能抓**整块屏**,
+        不认「从哪儿开始抓多大」—— 所以先抓整屏,再用 crop 滤镜裁出选区。
+        avfoundation 里屏幕排在摄像头后面,编号要现查(见 mac_screen_input)。
+        第一次录会弹「屏幕录制」权限,没给的话录出来是黑的。
+    */
+    #[cfg(not(windows))]
+    let (mut args, crop) = {
+        let (screen, ox, oy) = mac_screen_input(&ff, x, y)?;
+        let args: Vec<String> = vec![
+            "-hide_banner".into(),
+            "-loglevel".into(), "warning".into(),
+            "-f".into(), "avfoundation".into(),
+            "-thread_queue_size".into(), "1024".into(),
+            "-framerate".into(), fps.to_string(),
+            "-capture_cursor".into(), "1".into(),
+            "-i".into(), format!("{screen}:none"),
+        ];
+        (args, format!("crop={w}:{h}:{}:{}", x - ox, y - oy))
+    };
     if let Some(pipe) = &pipe_name {
         args.extend([
             "-f".into(), "f32le".into(),
@@ -194,6 +219,8 @@ pub async fn start_recording(
             "-i".into(), pipe.clone(),
         ]);
     }
+    #[cfg(not(windows))]
+    args.extend(["-vf".into(), crop]);
     args.extend([
         "-c:v".into(), "libx264".into(),
         "-preset".into(), "veryfast".into(),
@@ -602,7 +629,53 @@ fn strip_audio_args(args: Vec<String>) -> Vec<String> {
     out
 }
 
+/// macOS:选区左上角 (x, y)(物理像素)落在哪块屏上 → (avfoundation 里那块屏的编号, 屏的物理左上角)
+#[cfg(not(windows))]
+fn mac_screen_input(ff: &std::path::Path, x: i32, y: i32) -> Result<(usize, i32, i32), String> {
+    // 屏幕顺序:xcap 和 avfoundation 都按系统的显示器列表排,主屏在前
+    let monitors = xcap::Monitor::all().map_err(|e| format!("列显示器失败: {e}"))?;
+    let mut which = 0usize;
+    let mut origin = (0, 0);
+    for (i, m) in monitors.iter().enumerate() {
+        let sf = m.scale_factor() as f64;
+        let (mx, my) = ((m.x() as f64 * sf) as i32, (m.y() as f64 * sf) as i32);
+        let (mw, mh) = ((m.width() as f64 * sf) as i32, (m.height() as f64 * sf) as i32);
+        if x >= mx && x < mx + mw && y >= my && y < my + mh {
+            which = i;
+            origin = (mx, my);
+            break;
+        }
+    }
+    let out = std::process::Command::new(ff)
+        .args(["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""])
+        .output()
+        .map_err(|e| format!("起 ffmpeg 失败: {e}"))?;
+    let log = String::from_utf8_lossy(&out.stderr);
+    // 形如 "[AVFoundation indev @ 0x..] [2] Capture screen 0"
+    let mut screens: Vec<usize> = vec![];
+    for line in log.lines() {
+        if let Some(i) = line.find("] [") {
+            let rest = &line[i + 3..];
+            if let Some((idx, name)) = rest.split_once("] ") {
+                if name.starts_with("Capture screen") {
+                    if let Ok(n) = idx.parse() {
+                        screens.push(n);
+                    }
+                }
+            }
+        }
+    }
+    let dev = *screens.get(which).or(screens.first()).ok_or("ffmpeg 没找到可以录的屏幕")?;
+    Ok((dev, origin.0, origin.1))
+}
+
 /// 建命名管道、起抓声音的线程，再开一个任务把 PCM 往管道里写
+#[cfg(not(windows))]
+fn spawn_audio_pipe(_pipe: &str) -> Result<crate::audio_loopback::Handle, String> {
+    Err("macOS 上暂不支持录系统声音".into())
+}
+
+#[cfg(windows)]
 fn spawn_audio_pipe(pipe: &str) -> Result<crate::audio_loopback::Handle, String> {
     use tokio::io::AsyncWriteExt;
     use tokio::net::windows::named_pipe::ServerOptions;
@@ -652,6 +725,11 @@ pub fn reveal_in_explorer(path: String) -> Result<(), String> {
         // explorer 是 GUI 程序，不加 CREATE_NO_WINDOW —— 加了新窗口会继承隐藏状态开不出来
         let _ = cmd.spawn().map_err(|e| format!("打开失败: {e}"))?;
     }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg("-R").arg(&path).spawn()
+            .map_err(|e| format!("打开失败: {e}"))?;
+    }
     Ok(())
 }
 
@@ -679,6 +757,13 @@ pub fn chrono_stamp() -> String {
     }
     #[cfg(not(windows))]
     {
+        // 本地时间交给系统的 date 命令算，和 Windows 那边一样不自己处理时区
+        if let Ok(o) = std::process::Command::new("date").arg("+%Y%m%d_%H%M%S").output() {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if !s.is_empty() {
+                return s;
+            }
+        }
         use std::time::{SystemTime, UNIX_EPOCH};
         format!(
             "{}",

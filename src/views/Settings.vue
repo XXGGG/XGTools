@@ -27,7 +27,7 @@ import { MENU_ITEMS, orderedAll, type MenuItem } from '@/lib/sidebar-prefs'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   readAllShortcuts, writeShortcut, writeEnabled, resetAllShortcuts, syncAllShortcuts, shortcutStatus,
-  pauseShortcuts, shortcutFromKeydown, SHORTCUT_DEFAULTS,
+  pauseShortcuts, shortcutFromKeydown, SHORTCUT_DEFAULTS, displayShortcut,
   type ShortcutKey, type ShortcutState,
 } from '@/lib/shortcuts'
 
@@ -473,7 +473,7 @@ onUnmounted(() => {
                 'h-8 min-w-36 px-3 rounded-lg border text-xs font-mono transition-colors',
                 hkRecording === r.key ? 'border-foreground/60 bg-muted/60 animate-pulse' : 'border-border hover:bg-muted'
               ]">
-                {{ hkRecording === r.key ? t('dock.pressKeys') : (r.shortcut || '—') }}
+                {{ hkRecording === r.key ? t('dock.pressKeys') : displayShortcut(r.shortcut) }}
               </button>
               <!-- 功能开关。翻译面板没有自己的开关,占个位保持右边对齐 -->
               <div class="w-11 shrink-0 flex justify-end">

@@ -171,3 +171,18 @@ export function shortcutFromKeydown(e: KeyboardEvent): string | null {
   parts.push(key)
   return parts.join('+')
 }
+
+const IS_MAC = navigator.platform.toLowerCase().includes('mac')
+
+/**
+ * 界面上显示的快捷键。存的串照旧是 "Ctrl+Alt+A"(Rust 那边按这个解析),
+ * 只是 macOS 上换成系统菜单里那套符号:⌃ Control、⌥ Option、⇧ Shift、⌘ Command。
+ */
+export function displayShortcut(s: string | null | undefined): string {
+  if (!s) return '—'
+  if (!IS_MAC) return s
+  const sym: Record<string, string> = { ctrl: '⌃', control: '⌃', alt: '⌥', option: '⌥', shift: '⇧', super: '⌘', meta: '⌘', win: '⌘', cmd: '⌘' }
+  const parts = s.split('+')
+  const key = parts.pop() ?? ''
+  return parts.map(p => sym[p.toLowerCase()] ?? p).join('') + (key === 'Space' ? ' Space' : key)
+}

@@ -203,10 +203,47 @@ fn folder_of(folder: &str) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+/// macOS:文件夹图标不靠 desktop.ini,而是 Finder 的「自定义图标」
+/// (和「显示简介」里把图片拖到左上角图标上是一回事)。
+/// 走 NSWorkspace.setIcon(_:forFile:),用系统自带的 osascript 跑 JXA,不额外引依赖。
+/// `image` 为 None 就是清掉自定义图标、还原成默认的蓝色文件夹。
+#[cfg(target_os = "macos")]
+fn mac_set_icon(folder: &Path, image: Option<&Path>) -> Result<(), String> {
+    let js_str = |p: &Path| serde_json::to_string(&p.to_string_lossy()).unwrap_or_default();
+    let img = match image {
+        Some(p) => format!("$.NSImage.alloc.initWithContentsOfFile({})", js_str(p)),
+        None => "$()".into(),
+    };
+    let script = format!(
+        "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.setIconForFileOptions({img}, {}, 0) ? 'ok' : 'fail'",
+        js_str(folder)
+    );
+    let out = Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", &script])
+        .output()
+        .map_err(|e| format!("跑 osascript 失败:{e}"))?;
+    if String::from_utf8_lossy(&out.stdout).trim() == "ok" {
+        Ok(())
+    } else {
+        Err(format!("设置图标失败:{}", String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
 /// 把 ico 写进文件夹并设为它的图标。返回 ico 的路径
 #[tauri::command]
 pub fn apply_folder_icon(folder: String, ico: Vec<u8>) -> Result<String, String> {
     let dir = folder_of(&folder)?;
+    // macOS:图标存进文件夹自己的资源分叉里(Icon\r),不需要留一份 ico 文件
+    #[cfg(target_os = "macos")]
+    {
+        let tmp = std::env::temp_dir().join(format!("xgtools-folder-icon-{}.ico", std::process::id()));
+        fs::write(&tmp, &ico).map_err(|e| format!("写图标文件失败:{e}"))?;
+        let r = mac_set_icon(&dir, Some(&tmp));
+        let _ = fs::remove_file(&tmp);
+        r?;
+        return Ok(dir.join("Icon\r").to_string_lossy().into_owned());
+    }
+    #[allow(unreachable_code)]
     let ini_path = dir.join("desktop.ini");
 
     unlock(&ini_path);
@@ -232,6 +269,9 @@ pub fn apply_folder_icon(folder: String, ico: Vec<u8>) -> Result<String, String>
 #[tauri::command]
 pub fn reset_folder_icon(folder: String) -> Result<(), String> {
     let dir = folder_of(&folder)?;
+    #[cfg(target_os = "macos")]
+    return mac_set_icon(&dir, None);
+    #[allow(unreachable_code)]
     let ini_path = dir.join("desktop.ini");
 
     if ini_path.exists() {

@@ -122,8 +122,22 @@ fn place(app: &tauri::AppHandle) {
     let gap = (4.0 * scale) as i32;
     // 往左上角摆:托盘在右下角,直接放鼠标右下会跑出屏幕。
     // .max(0) 是兜底 —— 任务栏在顶部或左侧时算出来会是负数。
-    let x = (ax as i32 - size.width as i32 + pad - gap).max(0);
-    let y = (ay as i32 - size.height as i32 + pad - gap).max(0);
+    #[cfg(not(target_os = "macos"))]
+    let (x, y) = (
+        (ax as i32 - size.width as i32 + pad - gap).max(0),
+        (ay as i32 - size.height as i32 + pad - gap).max(0),
+    );
+    // macOS 的托盘在**顶部**菜单栏:往下挂,左边缘对着鼠标;靠右边的图标会顶出屏幕,往回收
+    #[cfg(target_os = "macos")]
+    let (x, y) = {
+        let mut x = ax as i32 - pad - (12.0 * scale) as i32;
+        if let Ok(Some(m)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+            let right = m.position().x + m.size().width as i32;
+            x = x.min(right - size.width as i32 + pad);
+        }
+        // 菜单栏大约 24pt 高,贴着它下沿
+        (x.max(0), ((24.0 * scale) as i32 - pad + gap).max(0))
+    };
     let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
 }
 

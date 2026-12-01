@@ -4,10 +4,14 @@ mod desktop_commands;
 mod folder_icon_commands;
 mod screenshot_commands;
 mod ocr_commands;
+// 截图吸附窗口:Windows 走 UIAutomation,别的系统换一份只吸附到窗口那一级的实现
+#[cfg_attr(not(windows), path = "window_detect_mac.rs")]
 mod window_detect;
 mod translate_commands;
 mod convert_commands;
 mod record_commands;
+// 录系统声音:只有 Windows(WASAPI 回环)做了,别的系统是个空壳
+#[cfg_attr(not(windows), path = "audio_loopback_stub.rs")]
 mod audio_loopback;
 mod long_shot_stitch;
 mod long_shot;
@@ -29,6 +33,8 @@ mod tray;
 
 #[cfg(windows)]
 mod icon_extractor;
+#[cfg(target_os = "macos")]
+mod mac_apps;
 
 use tauri::Manager;
 
@@ -45,6 +51,7 @@ struct InputPayload {
     key: String,
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn init_input_listener(app: tauri::AppHandle) {
     thread::spawn(move || {
         if let Err(error) = listen(move |event| {
@@ -154,6 +161,25 @@ fn disable_dwm_transitions(window: &tauri::WebviewWindow) {
     }
 }
 
+
+/// 把窗口抬到菜单栏之上(NSScreenSaverWindowLevel = 1000)
+#[cfg(target_os = "macos")]
+fn mac_raise_above_menu_bar(win: &tauri::WebviewWindow) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    let Ok(ns) = win.ns_window() else { return };
+    let ns = ns as *mut AnyObject;
+    if ns.is_null() {
+        return;
+    }
+    let level: isize = 1000;
+    // NSWindow 的方法只准在主线程调
+    let addr = ns as usize;
+    let _ = win.run_on_main_thread(move || unsafe {
+        let ns = addr as *mut AnyObject;
+        let _: () = msg_send![ns, setLevel: level];
+    });
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -337,6 +363,10 @@ pub fn run() {
         ])
         .setup(|app| {
             // --- Input listener (for key visualizer) ---
+            // macOS 先不开:rdev 0.5 在后台线程里查键盘布局(TISGetInputSourceProperty),
+            // macOS 14 起这个调用只准在主线程,一按键整个程序就崩。按键显示要在 Mac 上用,
+            // 得换成自己的 CGEventTap(只认键码、不查布局),另做
+            #[cfg(not(target_os = "macos"))]
             init_input_listener(app.handle().clone());
 
             // --- System Tray ---
@@ -381,6 +411,21 @@ pub fn run() {
                     .map(|s| (s.acrylic_r, s.acrylic_g, s.acrylic_b, s.acrylic_a))
                     .unwrap_or((0, 0, 0, 180));
                 let _ = apply_acrylic(&win, Some((r, g, b, a)));
+            }
+
+            #[cfg(target_os = "macos")]
+            if let Some(win) = app.get_webview_window("dock") {
+                use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
+                let _ = apply_vibrancy(&win, NSVisualEffectMaterial::HudWindow, Some(NSVisualEffectState::Active), None);
+            }
+
+            // macOS:普通的置顶窗口层级比菜单栏低,截图遮罩 / 启动台铺满屏幕时顶上那条菜单栏
+            // 会压在它们上面。抬到屏保那一层(和系统截图工具一样),整块屏都归它们
+            #[cfg(target_os = "macos")]
+            for label in ["screenshot", "dock"] {
+                if let Some(win) = app.get_webview_window(label) {
+                    mac_raise_above_menu_bar(&win);
+                }
             }
 
             // --- 截图窗口：禁用 DWM 过渡动画（照搬 Snow-Shot） ---

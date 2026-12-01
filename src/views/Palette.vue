@@ -25,7 +25,7 @@ import { useI18n } from '@/i18n'
 import { settings } from '@/composables/useAppSettings'
 import {
   readAllShortcuts, writeShortcut, writeEnabled, syncAllShortcuts,
-  shortcutStatus, pauseShortcuts, shortcutFromKeydown,
+  shortcutStatus, pauseShortcuts, shortcutFromKeydown, displayShortcut,
   type ShortcutKey, type ShortcutState,
 } from '@/lib/shortcuts'
 
@@ -169,7 +169,7 @@ onUnmounted(() => {
             <span class="text-xs" :class="LIVE_CLS[liveOf('palette')]">{{ t(LIVE_KEY[liveOf('palette')]) }}</span>
             <Button variant="outline" size="sm" class="min-w-30 font-mono"
               @click="recording === 'palette' ? stopRecord() : startRecord('palette')">
-              {{ recording === 'palette' ? t('dock.pressKeys') : (row('palette')?.shortcut || '—') }}
+              {{ recording === 'palette' ? t('dock.pressKeys') : displayShortcut(row('palette')?.shortcut) }}
             </Button>
           </div>
         </div>
@@ -191,7 +191,7 @@ onUnmounted(() => {
             </span>
             <Button variant="outline" size="sm" class="min-w-30 font-mono"
               @click="recording === 'palette_translate' ? stopRecord() : startRecord('palette_translate')">
-              {{ recording === 'palette_translate' ? t('dock.pressKeys') : (row('palette_translate')?.shortcut || '—') }}
+              {{ recording === 'palette_translate' ? t('dock.pressKeys') : displayShortcut(row('palette_translate')?.shortcut) }}
             </Button>
             <Switch :model-value="row('palette_translate')?.enabled ?? false"
               @update:model-value="toggle('palette_translate', $event)" />

@@ -5,6 +5,7 @@
 //! AppsUseLightTheme / SystemUsesLightTheme。改完要广播一次 WM_SETTINGCHANGE("ImmersiveColorSet")，
 //! 开着的程序和任务栏才会马上跟着变。
 
+#[cfg(windows)]
 const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
 #[cfg(windows)]
@@ -26,7 +27,16 @@ pub fn system_theme_is_dark() -> bool {
         );
         return ok == 0 && v == 0;
     }
-    #[cfg(not(windows))]
+    // macOS:深色时全局偏好里有 AppleInterfaceStyle = Dark,浅色时这个键根本不存在
+    #[cfg(target_os = "macos")]
+    {
+        return std::process::Command::new("/usr/bin/defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("dark"))
+            .unwrap_or(false);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     false
 }
 
@@ -53,5 +63,21 @@ pub fn system_theme_set(dark: bool) -> Result<(), String> {
         let mut res = 0usize;
         SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, topic.as_ptr() as LPARAM, SMTO_ABORTIFHUNG, 1000, &mut res);
     }
+    // macOS:跟「系统设置 → 外观」是同一个开关。第一次会弹「允许控制 System Events」的授权
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "tell application \"System Events\" to tell appearance preferences to set dark mode to {dark}"
+        );
+        let out = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", &script])
+            .output()
+            .map_err(|e| format!("跑 osascript 失败: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("切换外观失败（可能没给自动化权限）: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = dark;
     Ok(())
 }

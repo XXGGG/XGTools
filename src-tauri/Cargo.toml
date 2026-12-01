@@ -19,7 +19,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # image-png:任务栏 / 托盘图标跟着深浅色换,要在运行时读 png(见 taskbar_icon.rs)
-tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-shell = "2"
@@ -42,9 +42,6 @@ rayon = "1.10"
 thiserror = "2"
 dirs = "6"
 
-# 录屏要抓「电脑正在放的声音」。ffmpeg 在 Windows 上做不到（它只有 dshow，
-# 而 dshow 只认录音设备），只能自己走 WASAPI 的回环采集。详见 audio_loopback.rs
-wasapi = "0.24"
 paddle-ocr-rs = "0.6"
 ort = { version = "=2.0.0-rc.10", default-features = false }
 num_cpus = "1"
@@ -65,6 +62,9 @@ tauri-plugin-autostart = "2"
 tauri-plugin-updater = "~2.9"
 
 [target.'cfg(windows)'.dependencies]
+# 录屏要抓「电脑正在放的声音」。ffmpeg 在 Windows 上做不到（它只有 dshow，
+# 而 dshow 只认录音设备），只能自己走 WASAPI 的回环采集。详见 audio_loopback.rs
+wasapi = "0.24"
 # winreg:字体库要读写「字体」那张注册表(HKCU 装给自己、HKLM 看系统里有什么),见 font_commands.rs
 winapi = { version = "0.3", features = ["shellapi", "winuser", "wingdi", "combaseapi", "objbase", "commoncontrols", "shobjidl_core", "libloaderapi", "unknwnbase", "minwinbase", "wtypesbase", "objidl", "winreg"] }
 lnk = "0.5"
@@ -75,6 +75,17 @@ windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dw
 uiautomation = "0.24"
 clipboard-win = "5"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# 主窗口 / 启动台的毛玻璃:macOS 上走 NSVisualEffectView(apply_vibrancy),见 window_effects.rs
+window-vibrancy = "0.6"
+# 截图遮罩要盖过菜单栏:直接给 NSWindow 发 setLevel:(tauri 依赖里本来就有这一版)
+objc2 = "0.6"
+
 # 所有第三方包开优化（参考 Snow-Shot），否则 ONNX Runtime 在 dev 模式下极慢
 [profile.dev.package."*"]
 opt-level = 2
+
+# xcap 0.0.14 在新版 rustc 上 macOS 那份编不过(boxed.rs 一处类型推断),
+# 只改了那一行,Windows 那份原样不动。升级 xcap 要连带改截图代码,先不动它
+[patch.crates-io]
+xcap = { path = "vendor/xcap" }

@@ -71,6 +71,36 @@ fn classify_extension(ext: &str) -> MediaType {
     }
 }
 
+/// 找 ffmpeg / ffprobe。Windows 只认资源目录里下载好的那份 .exe;
+/// macOS 的 .app 包是签过名的只读目录,不往里写,改成认系统里装的
+/// (Homebrew 装在 /opt/homebrew/bin 或 /usr/local/bin —— 从 Finder 打开的应用拿不到
+/// 终端里的 PATH,所以这两个位置要写死先找)
+pub(crate) fn find_ff_bin(app: &AppHandle, name: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let p = app.path().resource_dir().ok()?.join("resources/ffmpeg").join(format!("{name}.exe"));
+        return p.exists().then_some(p);
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(dir) = app.path().resource_dir() {
+            let p = dir.join("resources/ffmpeg").join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        let mut cands: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+            .iter()
+            .map(|d| Path::new(d).join(name))
+            .collect();
+        if let Some(path) = std::env::var_os("PATH") {
+            cands.extend(std::env::split_paths(&path).map(|d| d.join(name)));
+        }
+        cands.into_iter().find(|p| p.is_file())
+    }
+}
+
+#[cfg(windows)]
 fn get_ffmpeg_path_internal(app: &AppHandle) -> Result<PathBuf, String> {
     let resource_dir = app
         .path()
@@ -85,6 +115,17 @@ fn get_ffmpeg_path_internal(app: &AppHandle) -> Result<PathBuf, String> {
     }
 }
 
+#[cfg(not(windows))]
+fn get_ffmpeg_path_internal(app: &AppHandle) -> Result<PathBuf, String> {
+    find_ff_bin(app, "ffmpeg").ok_or_else(|| "没找到 ffmpeg。在终端里跑 brew install ffmpeg 装一个".into())
+}
+
+#[cfg(not(windows))]
+fn get_ffprobe_path_internal(app: &AppHandle) -> Result<PathBuf, String> {
+    find_ff_bin(app, "ffprobe").ok_or_else(|| "ffprobe not found".into())
+}
+
+#[cfg(windows)]
 fn get_ffprobe_path_internal(app: &AppHandle) -> Result<PathBuf, String> {
     let resource_dir = app
         .path()
@@ -583,6 +624,9 @@ fn get_ffmpeg_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub fn check_ffmpeg(app: AppHandle) -> bool {
+    #[cfg(not(windows))]
+    return find_ff_bin(&app, "ffmpeg").is_some() && find_ff_bin(&app, "ffprobe").is_some();
+    #[allow(unreachable_code)]
     if let Ok(dir) = get_ffmpeg_dir(&app) {
         dir.join("ffmpeg.exe").exists() && dir.join("ffprobe.exe").exists()
     } else {
@@ -601,6 +645,14 @@ pub struct FfmpegDownloadProgress {
 pub async fn download_ffmpeg(app: AppHandle) -> Result<(), String> {
     use futures_util::StreamExt;
 
+    // 下载地址那份是 Windows 版的 zip。macOS 上让人用 Homebrew 装,别下一包用不了的 exe
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        return Err("macOS 上请在终端里跑 brew install ffmpeg,装好后回到这一页就能用".into());
+    }
+
+    #[allow(unreachable_code)]
     let ffmpeg_dir = get_ffmpeg_dir(&app)?;
     std::fs::create_dir_all(&ffmpeg_dir)
         .map_err(|e| format!("Failed to create ffmpeg dir: {}", e))?;

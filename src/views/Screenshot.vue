@@ -16,7 +16,7 @@ import { useI18n } from '@/i18n'
   少传的那几个键（命令面板、翻译面板、录屏）在后端会被当成 null 全部注销掉：
   在截图页动一下开关，命令面板的键就没了，而且没有任何报错。
 */
-import { syncAllShortcuts } from '@/lib/shortcuts'
+import { syncAllShortcuts, displayShortcut } from '@/lib/shortcuts'
 import ColorPicker from '@/components/ColorPicker.vue'
 
 const { t } = useI18n()
@@ -290,7 +290,7 @@ const bgColorPresets = [
               class="min-w-30 font-mono"
               @click="isRecordingShortcut ? cancelRecording() : startRecordingShortcut()"
             >
-              {{ isRecordingShortcut ? t('screenshot.pressKeys') : screenshotShortcut }}
+              {{ isRecordingShortcut ? t('screenshot.pressKeys') : displayShortcut(screenshotShortcut) }}
             </Button>
           </div>
 
@@ -484,7 +484,7 @@ const bgColorPresets = [
               variant="outline" size="sm" class="min-w-30 font-mono"
               @click="isRecordingRecShortcut ? cancelRecording() : (isRecordingRecShortcut = true)"
             >
-              {{ isRecordingRecShortcut ? t('screenshot.pressKeys') : recordShortcut }}
+              {{ isRecordingRecShortcut ? t('screenshot.pressKeys') : displayShortcut(recordShortcut) }}
             </Button>
           </div>
 
@@ -606,7 +606,7 @@ const bgColorPresets = [
               class="min-w-30 font-mono"
               @click="isRecordingTranslateShortcut ? cancelRecording() : (isRecordingTranslateShortcut = true)"
             >
-              {{ isRecordingTranslateShortcut ? t('screenshot.pressKeys') : screenshotTranslateShortcut }}
+              {{ isRecordingTranslateShortcut ? t('screenshot.pressKeys') : displayShortcut(screenshotTranslateShortcut) }}
             </Button>
           </div>
 

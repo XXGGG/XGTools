@@ -11,9 +11,10 @@ pub struct MonitorInfo {
 
 /// 获取当前鼠标绝对坐标
 #[tauri::command]
-pub fn get_cursor_position() -> Result<(i32, i32), String> {
+pub fn get_cursor_position(app: tauri::AppHandle) -> Result<(i32, i32), String> {
     #[cfg(windows)]
     {
+        let _ = app;
         use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
         use windows::Win32::Foundation::POINT;
         let mut pt = POINT { x: 0, y: 0 };
@@ -22,10 +23,29 @@ pub fn get_cursor_position() -> Result<(i32, i32), String> {
         }
         Ok((pt.x, pt.y))
     }
+    // 别的系统交给 Tauri 问(物理像素,和 Windows 那边同一个坐标系)
     #[cfg(not(windows))]
     {
-        Err("Not supported on this platform".to_string())
+        let p = app.cursor_position().map_err(|e| e.to_string())?;
+        Ok((p.x.round() as i32, p.y.round() as i32))
     }
+}
+
+/// 显示器的位置和大小,一律换成**物理像素**(前端拿它跟截图像素、PhysicalPosition 对齐)。
+/// xcap 在 Windows 上给的本来就是物理像素;在 macOS 上给的是逻辑点(Retina 屏差两倍),要乘缩放
+fn physical(m: &xcap::Monitor) -> (i32, i32, u32, u32) {
+    #[cfg(target_os = "macos")]
+    {
+        let sf = m.scale_factor() as f64;
+        return (
+            (m.x() as f64 * sf).round() as i32,
+            (m.y() as f64 * sf).round() as i32,
+            (m.width() as f64 * sf).round() as u32,
+            (m.height() as f64 * sf).round() as u32,
+        );
+    }
+    #[allow(unreachable_code)]
+    (m.x(), m.y(), m.width(), m.height())
 }
 
 /// 截取主显示器，返回 RGBA 原始像素 + 头部24字节(含显示器信息)
@@ -44,10 +64,7 @@ pub async fn capture_screen() -> Result<Response, String> {
             .ok_or_else(|| "No monitors found".to_string())?;
 
         // 先获取显示器信息
-        let mon_x = monitor.x();
-        let mon_y = monitor.y();
-        let mon_w = monitor.width();
-        let mon_h = monitor.height();
+        let (mon_x, mon_y, mon_w, mon_h) = physical(&monitor);
 
         let img = monitor
             .capture_image()
@@ -86,12 +103,8 @@ pub async fn get_monitor_info() -> Result<MonitorInfo, String> {
             .or_else(|| Monitor::all().ok()?.into_iter().next())
             .ok_or_else(|| "No monitors found".to_string())?;
 
-        Ok(MonitorInfo {
-            x: monitor.x(),
-            y: monitor.y(),
-            width: monitor.width(),
-            height: monitor.height(),
-        })
+        let (x, y, width, height) = physical(&monitor);
+        Ok(MonitorInfo { x, y, width, height })
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))?

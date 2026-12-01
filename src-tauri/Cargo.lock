@@ -7832,8 +7832,6 @@ dependencies = [
 [[package]]
 name = "xcap"
 version = "0.0.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1107223d8283abdd9f22bad27cf36562ef7d3941d82360c75c303656b7dfcb66"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics 0.24.0",
@@ -7860,7 +7858,7 @@ dependencies = [
 
 [[package]]
 name = "xgtools"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "arboard",
  "atree",
@@ -7873,6 +7871,7 @@ dependencies = [
  "lnk",
  "notify",
  "num_cpus",
+ "objc2 0.6.4",
  "ort",
  "paddle-ocr-rs",
  "rayon",
@@ -7902,6 +7901,7 @@ dependencies = [
  "wasapi",
  "winapi",
  "window-vibrancy 0.5.3",
+ "window-vibrancy 0.6.0",
  "windows 0.61.3",
  "xcap",
  "zip 2.4.2",

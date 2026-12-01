@@ -29,8 +29,15 @@ use tauri::{AppHandle, Emitter, Manager};
 
 // ─── 位置 ───────────────────────────────────────
 
+#[cfg(windows)]
 fn local_appdata() -> PathBuf {
     std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir())
+}
+
+/// macOS 上对应 %LOCALAPPDATA% 的地方:~/Library/Application Support
+#[cfg(not(windows))]
+fn local_appdata() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(std::env::temp_dir)
 }
 
 /// 字体库装的字体：每款一个子目录，目录名就是推荐目录里的 id
@@ -51,10 +58,30 @@ fn disabled_path() -> PathBuf {
 }
 
 /// Windows 自己「为当前用户安装」时放字体的地方
+#[cfg(windows)]
 fn user_fonts_dir() -> PathBuf {
     local_appdata().join("Microsoft").join("Windows").join("Fonts")
 }
 
+/// macOS「为当前用户安装」的字体文件夹(字体册「安装」放的也是这里)。
+/// 文件放进去系统就自动认,拿出来就不认 —— 所以在 macOS 上「注册」= 文件在不在这里
+#[cfg(not(windows))]
+fn user_fonts_dir() -> PathBuf {
+    dirs::home_dir().unwrap_or_default().join("Library").join("Fonts")
+}
+
+/// macOS 停用的字体先挪到这里(Windows 是撤注册表、文件不动;macOS 没有注册表,只能挪文件)
+#[cfg(not(windows))]
+fn parked_dir() -> PathBuf {
+    local_appdata().join("XGTools").join("font-parked")
+}
+
+#[cfg(not(windows))]
+fn windows_fonts_dir() -> PathBuf {
+    PathBuf::from("/System/Library/Fonts")
+}
+
+#[cfg(windows)]
 fn windows_fonts_dir() -> PathBuf {
     std::env::var("WINDIR")
         .or_else(|_| std::env::var("SystemRoot"))
@@ -84,7 +111,18 @@ fn expand(s: &str) -> String {
     out
 }
 
+/// 界面上显示的路径：用户名那段换成 ~，截图发出去不漏隐私
+#[cfg(not(windows))]
+fn display_path(p: &Path) -> String {
+    let full = p.to_string_lossy().to_string();
+    match dirs::home_dir() {
+        Some(h) if full.starts_with(&*h.to_string_lossy()) => format!("~{}", &full[h.to_string_lossy().len()..]),
+        _ => full,
+    }
+}
+
 /// 界面上显示的路径：用户名那段换成 %LOCALAPPDATA%，截图发出去不漏隐私
+#[cfg(windows)]
 fn display_path(p: &Path) -> String {
     let full = p.to_string_lossy().to_string();
     match std::env::var("LOCALAPPDATA") {
@@ -195,16 +233,74 @@ mod reg {
     }
 }
 
+/// macOS 版的「注册表」。
+///
+/// macOS 没有字体注册表:字体文件在 ~/Library/Fonts 里就算装给自己,
+/// 在 /Library/Fonts、/System/Library/Fonts 里就算装给整台电脑。
+/// 所以这里把「一笔注册」= 「~/Library/Fonts 里的一个文件」(项名 = 文件名,值 = 完整路径),
+/// 上面那套停用 / 卸载 / 恢复的逻辑一个字不改照样能用:
+///
+/// - **撤注册**(delete):文件从 ~/Library/Fonts 挪进 parked_dir(),系统就不认了
+/// - **写回**(set):文件在原位就什么都不做;在 parked_dir() 里就挪回来
 #[cfg(not(windows))]
 mod reg {
-    use super::RegItem;
-    pub fn values(_machine: bool) -> Vec<RegItem> {
-        vec![]
+    use super::{parked_dir, user_fonts_dir, RegItem};
+    use std::path::{Path, PathBuf};
+
+    fn list(dir: &Path, out: &mut Vec<RegItem>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                continue;
+            }
+            out.push(RegItem {
+                name: p.file_name().unwrap_or_default().to_string_lossy().to_string(),
+                data: p.to_string_lossy().to_string(),
+            });
+        }
     }
-    pub fn set(_item: &RegItem) -> Result<(), String> {
-        Err("只支持 Windows".into())
+
+    pub fn values(machine: bool) -> Vec<RegItem> {
+        let mut out = vec![];
+        if machine {
+            for d in ["/Library/Fonts", "/System/Library/Fonts", "/System/Library/Fonts/Supplemental"] {
+                list(Path::new(d), &mut out);
+            }
+        } else {
+            list(&user_fonts_dir(), &mut out);
+        }
+        out
     }
-    pub fn delete(_name: &str) {}
+
+    /// 停用时文件被挪到哪了
+    pub fn parked_of(data: &str) -> PathBuf {
+        parked_dir().join(Path::new(data).file_name().unwrap_or_default())
+    }
+
+    pub fn set(item: &RegItem) -> Result<(), String> {
+        let at = PathBuf::from(&item.data);
+        if at.exists() {
+            return Ok(());
+        }
+        let parked = parked_of(&item.data);
+        if !parked.exists() {
+            return Err(format!("找不到字体文件「{}」", item.name));
+        }
+        if let Some(dir) = at.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败: {e}"))?;
+        }
+        std::fs::rename(&parked, &at).map_err(|e| format!("挪回字体文件夹失败: {e}"))
+    }
+
+    pub fn delete(name: &str) {
+        let at = user_fonts_dir().join(name);
+        if !at.exists() {
+            return;
+        }
+        let _ = std::fs::create_dir_all(parked_dir());
+        let _ = std::fs::rename(&at, parked_dir().join(name));
+    }
 }
 
 /// 让这次开机里已经开着的程序马上认得 / 不再认得这个字体文件
@@ -237,6 +333,15 @@ fn gdi(_path: &Path, _add: bool) {}
 fn broadcast() {}
 
 fn reg_path(item: &RegItem) -> PathBuf {
+    // macOS:停用的那一笔,文件这会儿在 parked_dir() 里
+    #[cfg(not(windows))]
+    {
+        let p = PathBuf::from(&item.data);
+        let parked = reg::parked_of(&item.data);
+        if !p.exists() && parked.exists() {
+            return parked;
+        }
+    }
     let d = expand(&item.data);
     let p = PathBuf::from(&d);
     if p.is_absolute() { p } else { windows_fonts_dir().join(d) }
@@ -501,7 +606,11 @@ fn hkcu_items_for(paths: &[PathBuf]) -> Vec<RegItem> {
 }
 
 fn refuse_machine(p: &Path) -> Result<(), String> {
-    if under(p, &windows_fonts_dir()) && !under(p, &user_fonts_dir()) {
+    #[cfg(not(windows))]
+    let machine = norm(p).starts_with("\\library\\") || norm(p).starts_with("\\system\\");
+    #[cfg(windows)]
+    let machine = under(p, &windows_fonts_dir()) && !under(p, &user_fonts_dir());
+    if machine {
         let name = p.file_name().unwrap_or_default().to_string_lossy();
         return Err(format!("「{name}」是装给整台电脑的，动它要管理员权限，这里只看不动"));
     }
@@ -726,7 +835,11 @@ pub fn font_uninstall(paths: Vec<String>, label: String) -> Result<String, Strin
             return Err(format!("「{name}」不在「装给自己」那一层，卸载不了"));
         }
         // 只有 Windows 替你放的那个字体目录里的文件才挪走；别的软件自己带的字体只撤注册，文件是人家的
-        let kind = if under(f, &user_dir) { "file" } else { "reg" };
+        #[cfg(not(windows))]
+        let ours = under(f, &user_dir) || under(f, &parked_dir());
+        #[cfg(windows)]
+        let ours = under(f, &user_dir);
+        let kind = if ours { "file" } else { "reg" };
         let stored = format!("{i:02}-{}", f.file_name().unwrap_or_default().to_string_lossy());
         plan.push((
             TrashItem { kind: kind.into(), orig: f.to_string_lossy().into(), stored, reg, was_disabled },
@@ -751,6 +864,11 @@ pub fn font_uninstall(paths: Vec<String>, label: String) -> Result<String, Strin
         if item.kind == "reg" {
             continue;
         }
+        // macOS 上「撤注册」已经把文件挪进 parked_dir() 了,从那儿搬
+        #[cfg(not(windows))]
+        let parked_src = reg::parked_of(&src.to_string_lossy());
+        #[cfg(not(windows))]
+        let src = if !src.exists() && parked_src.exists() { &parked_src } else { src };
         if let Err(e) = move_path(src, &entry_dir.join(&item.stored)) {
             // 搬不动（多半是被 PS 之类的软件占着）：已经搬走的搬回来，注册全部写回去
             for &j in &moved {
@@ -855,6 +973,9 @@ pub fn font_trash_restore(id: String) -> Result<(), String> {
                 if !disabled.contains(r) {
                     disabled.push(r.clone());
                 }
+                // macOS 上文件回到原位就等于又装上了,得再「撤」一次
+                #[cfg(not(windows))]
+                reg::delete(&r.name);
             }
             continue;
         }
@@ -1378,6 +1499,7 @@ mod tests {
         assert_eq!(kana().chars().count(), 86 + 90 + 1);
     }
 
+    #[cfg(windows)]
     #[test]
     fn paths_and_expand() {
         assert!(under(Path::new(r"C:\A\b\c.ttf"), Path::new(r"c:\a")));
@@ -1411,5 +1533,32 @@ mod tests {
             assert!(!arial.manageable);
             assert_eq!(arial.verdict.tier, font_license::Tier::System);
         }
+    }
+
+    /// macOS:停用 → 启用 → 卸载 → 恢复 走一圈。会往 ~/Library/Fonts 放一个测试用的字体文件,
+    /// 跑完删掉。动的是真目录,所以默认不跑:cargo test -- --ignored mac_font_round_trip
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn mac_font_round_trip() {
+        let src = Path::new("/System/Library/Fonts/Supplemental/Arial.ttf");
+        let at = user_fonts_dir().join("xgtools-roundtrip-test.ttf");
+        std::fs::copy(src, &at).unwrap();
+        let p = at.to_string_lossy().to_string();
+
+        assert_eq!(font_set_enabled(vec![p.clone()], false).unwrap(), 1);
+        assert!(!at.exists(), "停用后文件应该挪走");
+        let parked = reg::parked_of(&p);
+        assert!(parked.exists());
+        assert!(font_files().iter().any(|e| e.disabled && e.path == parked));
+
+        assert_eq!(font_set_enabled(vec![parked.to_string_lossy().to_string()], true).unwrap(), 1);
+        assert!(at.exists(), "启用后文件应该回来");
+
+        let id = font_uninstall(vec![p.clone()], "测试".into()).unwrap();
+        assert!(!at.exists() && !parked.exists(), "卸载后文件应该在回收区");
+        font_trash_restore(id).unwrap();
+        assert!(at.exists(), "恢复后文件应该回来");
+        std::fs::remove_file(&at).unwrap();
     }
 }

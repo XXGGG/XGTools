@@ -203,6 +203,11 @@ pub fn launch_app(path: String) -> Result<(), String> {
             .spawn()
             .map_err(|e| format!("Failed to launch {}: {}", path, e))?;
     }
+    // macOS:.app 是个文件夹,不能直接当程序跑,交给 open
+    #[cfg(target_os = "macos")]
+    crate::mac_apps::open(&path)?;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = path;
     Ok(())
 }
 
@@ -220,7 +225,13 @@ pub fn extract_icon(app: tauri::AppHandle, exe_path: String) -> Result<String, S
         return crate::icon_extractor::extract_exe_icon(&exe_path, &icons_dir);
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let icons_dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("icons");
+        return crate::mac_apps::app_icon(&exe_path, &icons_dir);
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = app;
         let _ = exe_path;
@@ -236,7 +247,14 @@ pub fn resolve_lnk(lnk_path: String) -> Result<(String, String), String> {
         return crate::icon_extractor::resolve_shortcut(&lnk_path);
     }
 
-    #[cfg(not(windows))]
+    // macOS 没有 .lnk,拖进来的就是 .app 本身:目标就是它,名字读 Info.plist
+    #[cfg(target_os = "macos")]
+    {
+        let p = std::path::Path::new(&lnk_path);
+        return Ok((lnk_path.clone(), crate::mac_apps::app_name(p)));
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = lnk_path;
         Err("LNK resolution is only supported on Windows".to_string())
@@ -266,6 +284,14 @@ pub fn refresh_all_icons(app: tauri::AppHandle) -> Result<Vec<AppEntry>, String>
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    for entry in apps.iter_mut() {
+        if let Ok(icon) = crate::mac_apps::app_icon(&entry.path, &icons_dir) {
+            entry.icon = Some(icon);
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = &icons_dir;
 
     let new_content = serde_json::to_string_pretty(&apps).map_err(|e| e.to_string())?;
     std::fs::write(&apps_file, new_content).map_err(|e| e.to_string())?;
@@ -471,7 +497,22 @@ pub fn scan_start_menu(app: tauri::AppHandle) -> Result<Vec<StartMenuEntry>, Str
         }
     }
 
-    #[cfg(not(windows))]
+    // macOS 的「开始菜单」= /Applications 这几个目录里的 .app
+    #[cfg(target_os = "macos")]
+    {
+        let mut entries: Vec<StartMenuEntry> = crate::mac_apps::installed_apps()
+            .into_iter()
+            .map(|p| {
+                let s = p.to_string_lossy().to_string();
+                StartMenuEntry { name: crate::mac_apps::app_name(&p), path: s.clone(), target: s, icon: None }
+            })
+            .collect();
+        entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        let _ = save_start_menu_cache_internal(&app, &entries);
+        return Ok(entries);
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = app;
         Err("Start menu scanning is only supported on Windows".to_string())
@@ -498,7 +539,13 @@ pub fn extract_start_menu_icon(
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let icons_dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("icons");
+        return Ok(crate::mac_apps::app_icon(&target, &icons_dir).ok());
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = app;
         let _ = target;
@@ -563,7 +610,8 @@ pub fn parse_shortcut_str(s: &str) -> Result<tauri_plugin_global_shortcut::Short
             "ctrl" | "control" => mods |= Modifiers::CONTROL,
             "alt" => mods |= Modifiers::ALT,
             "shift" => mods |= Modifiers::SHIFT,
-            "super" | "meta" | "win" => mods |= Modifiers::SUPER,
+            "super" | "meta" | "win" | "cmd" | "command" => mods |= Modifiers::SUPER,
+            "option" | "opt" => mods |= Modifiers::ALT,
             _ => key_str = part,
         }
     }
@@ -753,7 +801,18 @@ pub fn update_acrylic(app: tauri::AppHandle, r: u8, g: u8, b: u8, a: u8) -> Resu
                 .map_err(|e| format!("Failed to apply acrylic: {}", e))?;
         }
     }
-    #[cfg(not(windows))]
+    // macOS 的系统材质不吃着色,只管开着毛玻璃;颜色深浅靠前端那层半透明底
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (r, g, b, a);
+        if let Some(win) = app.get_webview_window("dock") {
+            use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
+            let _ = window_vibrancy::clear_vibrancy(&win);
+            apply_vibrancy(&win, NSVisualEffectMaterial::HudWindow, Some(NSVisualEffectState::Active), None)
+                .map_err(|e| format!("毛玻璃不可用: {e}"))?;
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (app, r, g, b, a);
     }

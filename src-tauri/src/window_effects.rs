@@ -12,6 +12,11 @@
 
 use tauri::Manager;
 
+/// macOS 上毛玻璃那层的圆角(逻辑像素)。窗口本身是透明无边框的,
+/// 圆角全靠这层材质自己裁,要和前端外框的圆角一致
+#[cfg(target_os = "macos")]
+pub const MAC_RADIUS: f64 = 12.0;
+
 /// 让 DWM 把窗口本身裁成圆角(Win11)。
 ///
 /// **上了云母/亚克力的窗口必须做这一步。** 材质是 DWM 画在**整个窗口矩形**上的,
@@ -121,7 +126,36 @@ pub fn set_window_effect(
             _ => {} // "none":上面已经清干净了
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        /*
+            macOS 没有云母 / 亚克力,对应的是 NSVisualEffectView 的几种「材质」。
+            挑了两种观感最接近的:
+              云母   → UnderWindowBackground(窗口底色那层,偏实,和云母一样「只透一点」)
+              亚克力 → HudWindow(HUD 浮窗那层,更通透,和亚克力一样能看清背后的东西)
+            深浅色:材质跟着窗口的 NSAppearance 走,所以把窗口主题一并设掉。
+            着色 r/g/b/a 在这条路上没有对应参数(系统材质不接受着色),跟 Win11 一样忽略。
+        */
+        use window_vibrancy::{apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
+        let _ = (r, g, b, a);
+        let target = label.as_deref().unwrap_or("main");
+        let win = app
+            .get_webview_window(target)
+            .ok_or_else(|| format!("找不到窗口: {target}"))?;
+        let _ = win.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
+        let _ = clear_vibrancy(&win);
+        let material = match kind.as_str() {
+            "mica" => Some(NSVisualEffectMaterial::UnderWindowBackground),
+            "acrylic" => Some(NSVisualEffectMaterial::HudWindow),
+            _ => None,
+        };
+        if let Some(m) = material {
+            // 圆角半径和前端卡片的圆角对齐;Active = 窗口失焦时材质也不变灰
+            apply_vibrancy(&win, m, Some(NSVisualEffectState::Active), Some(MAC_RADIUS))
+                .map_err(|e| format!("毛玻璃不可用: {e}"))?;
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (app, kind, r, g, b, a, dark, label);
         return Err("当前系统不支持窗口背景特效".into());

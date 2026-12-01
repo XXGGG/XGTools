@@ -23,7 +23,7 @@ import type { AppEntry, CustomIcon } from '../types'
   它还得**替别人**读那几个键才敢注册 —— 少读一个,改一下启动台的快捷键就会把
   截图或者面板的键顺手踢掉。同一份逻辑抄在两处,迟早对不上。
 */
-import { syncAllShortcuts } from '@/lib/shortcuts'
+import { syncAllShortcuts, displayShortcut } from '@/lib/shortcuts'
 import { useI18n } from '@/i18n'
 
 const { t } = useI18n()
@@ -626,7 +626,7 @@ async function saveIconName(id: string) {
           class="min-w-[120px] font-mono"
           @click="isRecordingShortcut ? cancelRecording() : startRecordingShortcut()"
         >
-          {{ isRecordingShortcut ? t('dock.pressKeys') : shortcutKey }}
+          {{ isRecordingShortcut ? t('dock.pressKeys') : displayShortcut(shortcutKey) }}
         </Button>
       </div>
 
