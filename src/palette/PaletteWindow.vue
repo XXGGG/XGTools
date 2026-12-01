@@ -21,7 +21,7 @@
  */
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import {
-  getCurrentWindow, cursorPosition, monitorFromPoint,
+  getCurrentWindow, cursorPosition, monitorFromPoint, primaryMonitor,
   PhysicalPosition, LogicalSize,
 } from '@tauri-apps/api/window'
 import { useI18n } from '@/i18n'
@@ -351,7 +351,9 @@ function glideTo(y: number, h: number, ms = GLIDE_MS) {
 async function place() {
   try {
     const cur = await cursorPosition()
-    const m = (await monitorFromPoint(cur.x, cur.y)) ?? null
+    // macOS 上光标坐标和 monitorFromPoint 的坐标系对不上(一个物理像素、一个逻辑点),
+    // 常常查不到屏 —— 查不到就退回主屏,不然面板停在上一次的位置(实测贴在屏幕最左边)
+    const m = (await monitorFromPoint(cur.x, cur.y)) ?? (await primaryMonitor())
     if (!m) return
     mon = { x: m.position.x, y: m.position.y, w: m.size.width, h: m.size.height, scale: m.scaleFactor }
     winX = mon.x + Math.round((mon.w - WIDTH * mon.scale) / 2)
