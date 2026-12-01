@@ -392,6 +392,15 @@ async fn deepl_translate(text: &str, src: &str, tgt: &str) -> Result<TranslateRe
         .ok_or("DeepL 返回格式错误")?
         .to_string();
 
+    /*
+        DeepL 网页接口被判成「旧版客户端」时不报错,而是 200 + 把一句英文提示当译文塞回来
+        (2026-11-12 实测:"You're using an older version of DeepL…")。
+        照单全收的话用户看到的「译文」就是这句话,降级链也不会往下走 —— 当失败处理
+    */
+    if translated.contains("older version of DeepL") || translated.contains("update to the latest version") {
+        return Err("DeepL 网页接口要求升级客户端，这次用不了".into());
+    }
+
     let detected = result
         .get("result")
         .and_then(|r| r.get("lang"))
