@@ -1,4 +1,6 @@
 <script setup lang="ts">
+/** macOS 用系统红绿灯,左上角那一格要让出来(见侧栏 aside) */
+const IS_MAC = navigator.platform.toLowerCase().includes('mac')
 import { ref, computed, watch, onMounted, defineAsyncComponent, nextTick } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
@@ -465,7 +467,11 @@ onMounted(async () => {
         宽度 / 图标格 / 图标大小在 style.css 顶部(--flat-side-w / --flat-nav-btn / --flat-nav-icon),
         四周留白 = (栏宽 - 格子) / 2,自动算。
       -->
-      <aside v-if="!zen.on"
+      <!--
+        macOS:左上角是系统红绿灯(tauri.macos.conf.json 的 trafficLightPosition),
+        侧栏整列从顶栏下面开始,把那一格让给红绿灯 —— 和原来放 Logo 的那一格是同一个位置
+      -->
+      <aside v-if="!zen.on" :class="IS_MAC ? 'pt-[60px]' : ''"
         class="side-nav absolute left-0 top-0 bottom-0 z-40 w-[78px] p-2.5 flex flex-col overflow-y-auto
                flat:left-0 flat:top-0 flat:bottom-0 flat:w-[var(--flat-side-w)]">
         <nav v-if="tools.length" class="float-card rounded-[14px] border bg-card p-1.5 flex flex-col items-center gap-1

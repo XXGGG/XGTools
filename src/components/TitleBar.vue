@@ -20,6 +20,13 @@ const toggleMaximize = async () => {
 }
 const close = () => appWindow.close()
 
+/**
+ * macOS 用系统原生的红绿灯(tauri.macos.conf.json 里主窗口开了 titleBarStyle: Overlay),
+ * 自己画的那三颗点在 Mac 上不显示。红绿灯落在左上角那一格(58 宽)里,
+ * 侧栏在 Mac 上从顶栏下面开始,把这一格让出来(见 App.vue 的 aside)
+ */
+const isMac = navigator.platform.toLowerCase().includes('mac')
+
 onMounted(async () => {
   isMaximized.value = await appWindow.isMaximized()
 })
@@ -86,7 +93,7 @@ onMounted(async () => {
       浮空版的顶栏整条往里缩了 10px,所以这里用负外边距顶回窗口边上,不然右上角那几个像素点不到。
       根容器关了指针事件,这一块要自己打开,否则三颗点也点不动。
     -->
-    <div class="group self-stretch flex items-stretch pointer-events-auto -mt-2.5 -mr-2.5 flat:m-0">
+    <div v-if="!isMac" class="group self-stretch flex items-stretch pointer-events-auto -mt-2.5 -mr-2.5 flat:m-0">
       <button @click="minimize" :title="t('window.minimize')"
         class="xg-ctrl size-9 rounded-full flex items-center justify-center">
         <span class="xg-ctrl-dot size-3.5 rounded-full bg-[#28c840] flex items-center justify-center">

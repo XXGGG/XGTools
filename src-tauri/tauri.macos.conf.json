@@ -1,0 +1,95 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "XGTools",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1120,
+        "minHeight": 600,
+        "decorations": true,
+        "shadow": true,
+        "transparent": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 9,
+          "y": 32
+        }
+      },
+      {
+        "label": "key_visualizer",
+        "title": "key_visualizer",
+        "url": "index.html",
+        "width": 270,
+        "height": 300,
+        "decorations": false,
+        "shadow": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false
+      },
+      {
+        "label": "dock",
+        "url": "index.html",
+        "maximizable": true,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false
+      },
+      {
+        "label": "palette",
+        "url": "index.html",
+        "width": 720,
+        "height": 64,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": true
+      },
+      {
+        "label": "screenshot",
+        "title": "XGTools Screenshot Overlay",
+        "url": "index.html",
+        "decorations": false,
+        "shadow": false,
+        "transparent": true,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "width": 1,
+        "height": 1,
+        "visible": false,
+        "focus": false,
+        "backgroundThrottling": "disabled"
+      },
+      {
+        "label": "tray-menu",
+        "url": "index.html",
+        "title": "XGTools",
+        "width": 230,
+        "height": 320,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "visible": false
+      }
+    ]
+  }
+}
