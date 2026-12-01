@@ -382,10 +382,14 @@ function startAutoSave() {
 
 /**
  * 各材质真正「有效」的不透明度上限。
- * 超过这个值材质就被染实了,看着跟没开特效一样 —— 亚克力大约到 50、云母到 20 就到头。
+ * 超过这个值材质就被染实了,看着跟没开特效一样 —— 两种材质都取 50。
  * 所以滑块对用户永远是 0~100(行程完整、两种材质一致),内部再缩放到各自的可用区间。
+ *
+ * 云母原来只给到 20:可云母是系统拿桌面壁纸的颜色给窗口染底色（Windows 的设计就是这样），
+ * 壁纸是红色时整个窗口发红，滑块拉满也只盖得住 20%，压不下去（2026-12-01 用户问云母为什么是红的）。
+ * 放到 50，拉高滑块就能把壁纸的颜色压淡。
  */
-const KIND_MAX: Record<BlurKind, number> = { none: 0, mica: 20, acrylic: 50 }
+const KIND_MAX: Record<BlurKind, number> = { none: 0, mica: 50, acrylic: 50 }
 
 /** 把当前设置写进 CSS 变量。样式那边只认 --vibrancy-alpha,换算集中在这里一处。 */
 export function applyVibrancyVars() {
