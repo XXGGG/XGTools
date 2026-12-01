@@ -92,6 +92,10 @@ pub(crate) fn fullscreen_borderless(window: &tauri::WebviewWindow) {
         let size = monitor.size();
         let _ = window.set_position(PhysicalPosition::new(pos.x, pos.y));
         let _ = window.set_size(PhysicalSize::new(size.width, size.height));
+        // macOS 改尺寸时窗口是按「左下角不动」长高的,先摆位置再改大小,
+        // 顶边会被顶到屏幕外面去(实测启动台跑到 y = -356,下半截露出底下的窗口)。改完再摆一次
+        #[cfg(target_os = "macos")]
+        let _ = window.set_position(PhysicalPosition::new(pos.x, pos.y));
     }
 }
 
@@ -416,6 +420,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(win) = app.get_webview_window("dock") {
                 use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
+                // 深色材质,和 Windows 那边默认的黑色亚克力一个意思
+                let _ = win.set_theme(Some(tauri::Theme::Dark));
                 let _ = apply_vibrancy(&win, NSVisualEffectMaterial::HudWindow, Some(NSVisualEffectState::Active), None);
             }
 

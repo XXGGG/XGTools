@@ -808,6 +808,8 @@ pub fn update_acrylic(app: tauri::AppHandle, r: u8, g: u8, b: u8, a: u8) -> Resu
         if let Some(win) = app.get_webview_window("dock") {
             use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
             let _ = window_vibrancy::clear_vibrancy(&win);
+            // 用深色那一版材质:浅色的 HUD 在亮壁纸上是一片灰,图标和字都发虚
+            let _ = win.set_theme(Some(tauri::Theme::Dark));
             apply_vibrancy(&win, NSVisualEffectMaterial::HudWindow, Some(NSVisualEffectState::Active), None)
                 .map_err(|e| format!("毛玻璃不可用: {e}"))?;
         }
