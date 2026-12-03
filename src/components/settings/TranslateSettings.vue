@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import InfoTip from '@/components/InfoTip.vue'
-import { fromTranslateCustom, loadLlm } from '@/lib/llm'
+import { fromTranslateCustom, listLocalModels, loadLlm } from '@/lib/llm'
 import { useI18n } from '@/i18n'
 
 const { t } = useI18n()
@@ -104,6 +104,26 @@ async function save() {
   await fromTranslateCustom(aiConfigs.value.custom)
 }
 
+/*
+  「AI 自定义接口」指的是本机（Ollama）时：不用填密钥（自动用 ollama 占位），
+  模型直接从本机已经装的模型里下拉选，不用手敲那一长串名字（2026-12-03 用户问这三格怎么填）。
+*/
+const customLocalBase = computed(() => {
+  const u = (aiConfigs.value.custom?.api_url ?? '').trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '').replace(/\/v1$/, '')
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(u) ? u : ''
+})
+const ollamaModels = ref<string[] | null>(null)
+const loadingOllama = ref(false)
+async function loadOllamaModels() {
+  if (!customLocalBase.value) { ollamaModels.value = null; return }
+  loadingOllama.value = true
+  ollamaModels.value = (await listLocalModels(customLocalBase.value))?.map(m => m.name) ?? null
+  loadingOllama.value = false
+  if (!aiConfigs.value.custom.api_key) { aiConfigs.value.custom.api_key = 'ollama'; debounceSave() }
+}
+watch(customLocalBase, () => { void loadOllamaModels() }, { immediate: true })
+const isMtModel = (name: string) => name.toLowerCase().includes('hy-mt')
+
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 function debounceSave() {
   if (saveTimer) clearTimeout(saveTimer)
@@ -117,7 +137,7 @@ onMounted(async () => {
   // 「AI 自定义接口」还没配过：直接用「大模型」那页选好的本机模型，提前配好
   if (!aiConfigs.value.custom.api_url) {
     const c = await loadLlm()
-    aiConfigs.value.custom = { api_key: aiConfigs.value.custom.api_key || 'ollama', api_url: `${c.url.replace(/\/+$/, '')}/v1`, model: c.model }
+    aiConfigs.value.custom = { api_key: aiConfigs.value.custom.api_key || 'ollama', api_url: `${c.url.replace(/\/+$/, '')}/v1`, model: c.translateModel || c.model }
     await save()
   }
   void checkLocalModel()
@@ -242,31 +262,57 @@ function toggleConfig(id: string, forceOpen = false) {
             <span class="icon-[lucide--x-circle] w-3 h-3" /> {{ t('translate.verifyFailed') }}
           </span>
         </div>
-        <div class="space-y-2">
-          <Input v-model="aiConfigs[aiEngine].api_key" type="password" placeholder="API Key *"
-            @input="debounceSave(); aiValidated[aiEngine] = null" />
-          <template v-if="aiEngine === 'custom'">
-            <Input v-model="aiConfigs[aiEngine].api_url" type="text" :placeholder="t('translate.endpoint')"
-              @input="debounceSave(); aiValidated[aiEngine] = null" />
-            <Input v-model="aiConfigs[aiEngine].model" type="text" :placeholder="t('translate.modelName')"
-              @input="debounceSave(); aiValidated[aiEngine] = null" />
-          </template>
-          <template v-else>
-            <div class="flex items-center gap-1.5">
-              <Select :model-value="aiConfigs[aiEngine].model || defaultModels[aiEngine] || ''" class="flex-1"
-                @update:model-value="(v) => { aiConfigs[aiEngine].model = String(v); debounceSave(); aiValidated[aiEngine] = null }">
-                <SelectTrigger><SelectValue :placeholder="t('translate.pickModel')" /></SelectTrigger>
+        <!--
+          自定义接口三格都带名字：地址 / 模型 / 密钥。
+          地址指本机（Ollama）时密钥那格收起来（不需要），模型改成从本机已装的模型里下拉选
+        -->
+        <div v-if="aiEngine === 'custom'" class="space-y-2">
+          <div class="flex items-center gap-3">
+            <span class="w-10 shrink-0 text-xs text-muted-foreground">{{ t('translate.fieldUrl') }}</span>
+            <Input v-model="aiConfigs.custom.api_url" type="text" placeholder="http://127.0.0.1:11434/v1"
+              @input="debounceSave(); aiValidated.custom = null" />
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="w-10 shrink-0 text-xs text-muted-foreground">{{ t('translate.fieldModel') }}</span>
+            <template v-if="customLocalBase && ollamaModels?.length">
+              <Select :model-value="aiConfigs.custom.model" class="flex-1"
+                @update:model-value="(v) => { aiConfigs.custom.model = String(v); debounceSave(); aiValidated.custom = null }">
+                <SelectTrigger class="flex-1"><SelectValue :placeholder="t('translate.pickModel')" /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem v-for="m in (fetchedModels[aiEngine] ?? engineModels[aiEngine] ?? [])" :key="m" :value="m">{{ m }}</SelectItem>
+                  <SelectItem v-for="m in ollamaModels" :key="m" :value="m">{{ m }}{{ isMtModel(m) ? t('translate.mtModel') : '' }}</SelectItem>
                 </SelectContent>
               </Select>
-              <Button variant="ghost" size="icon-sm" :disabled="!aiConfigs[aiEngine]?.api_key || fetchingModels"
-                :title="fetchedModels[aiEngine] ? t('translate.refreshModels') : t('translate.fetchModels')" @click="fetchModels(aiEngine)">
-                <span :class="fetchingModels ? 'animate-spin' : ''" class="icon-[lucide--refresh-cw] w-3.5 h-3.5" />
+              <Button variant="ghost" size="icon-sm" :disabled="loadingOllama" :title="t('translate.refreshModels')" @click="loadOllamaModels">
+                <span :class="loadingOllama ? 'animate-spin' : ''" class="icon-[lucide--refresh-cw] w-3.5 h-3.5" />
               </Button>
-            </div>
-            <p v-if="fetchedModels[aiEngine]" class="text-xs text-muted-foreground">已从 API 获取 {{ fetchedModels[aiEngine].length }} 个模型</p>
-          </template>
+            </template>
+            <Input v-else v-model="aiConfigs.custom.model" type="text" :placeholder="t('translate.modelName')"
+              @input="debounceSave(); aiValidated.custom = null" />
+          </div>
+          <div v-if="!customLocalBase" class="flex items-center gap-3">
+            <span class="w-10 shrink-0 text-xs text-muted-foreground">{{ t('translate.fieldKey') }}</span>
+            <Input v-model="aiConfigs.custom.api_key" type="password" placeholder="API Key *"
+              @input="debounceSave(); aiValidated.custom = null" />
+          </div>
+          <p v-if="customLocalBase && ollamaModels === null" class="text-xs text-amber-400">{{ t('translate.ollamaOffline') }}</p>
+        </div>
+        <div v-else class="space-y-2">
+          <Input v-model="aiConfigs[aiEngine].api_key" type="password" placeholder="API Key *"
+            @input="debounceSave(); aiValidated[aiEngine] = null" />
+          <div class="flex items-center gap-1.5">
+            <Select :model-value="aiConfigs[aiEngine].model || defaultModels[aiEngine] || ''" class="flex-1"
+              @update:model-value="(v) => { aiConfigs[aiEngine].model = String(v); debounceSave(); aiValidated[aiEngine] = null }">
+              <SelectTrigger><SelectValue :placeholder="t('translate.pickModel')" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="m in (fetchedModels[aiEngine] ?? engineModels[aiEngine] ?? [])" :key="m" :value="m">{{ m }}</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button variant="ghost" size="icon-sm" :disabled="!aiConfigs[aiEngine]?.api_key || fetchingModels"
+              :title="fetchedModels[aiEngine] ? t('translate.refreshModels') : t('translate.fetchModels')" @click="fetchModels(aiEngine)">
+              <span :class="fetchingModels ? 'animate-spin' : ''" class="icon-[lucide--refresh-cw] w-3.5 h-3.5" />
+            </Button>
+          </div>
+          <p v-if="fetchedModels[aiEngine]" class="text-xs text-muted-foreground">已从 API 获取 {{ fetchedModels[aiEngine].length }} 个模型</p>
         </div>
         <Button variant="outline" size="sm" :disabled="!aiConfigs[aiEngine]?.api_key || validating === aiEngine" @click="testAiConnection(aiEngine)">
           <span v-if="validating === aiEngine" class="icon-[lucide--loader-2] w-3.5 h-3.5 animate-spin mr-1.5" />

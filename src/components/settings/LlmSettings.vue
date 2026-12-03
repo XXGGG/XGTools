@@ -14,6 +14,9 @@ const models = ref<LocalModel[] | null>(null)
 const checking = ref(false)
 
 const current = computed(() => models.value?.find(m => m.name === cfg.value.model))
+/** 翻译用的模型：空串是「跟上面一样」。Select 不收空串当值，用这个占位 */
+const SAME = '__same__'
+const isMtModel = (name: string) => name.toLowerCase().includes('hy-mt')
 const canThink = computed(() => !!current.value?.think)
 
 const FEATURES: { id: LlmFeature; icon: string; title: string; tip: string }[] = [
@@ -75,6 +78,26 @@ onMounted(async () => {
             </SelectTrigger>
             <SelectContent>
               <SelectItem v-for="m in models ?? []" :key="m.name" :value="m.name">{{ m.name }}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div class="flex items-center gap-4 px-4 py-3.5">
+          <span class="icon-[lucide--languages] w-5 h-5 shrink-0 text-muted-foreground" />
+          <div class="flex-1 min-w-0 flex items-center gap-1.5 text-sm">
+            翻译用的模型
+            <span class="icon-[lucide--info] w-3.5 h-3.5 text-muted-foreground/70"
+              title="翻译可以单独换一个模型，提示词、笔记还用上面那个。选腾讯 Hy-MT 这类专门的翻译模型时，会自动用它自己的翻译提示词。" />
+          </div>
+          <Select :model-value="cfg.translateModel || SAME" :disabled="!models?.length"
+            @update:model-value="(v: any) => { cfg.translateModel = v === SAME ? '' : String(v); save() }">
+            <SelectTrigger class="w-56 h-8">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem :value="SAME">跟上面一样</SelectItem>
+              <SelectItem v-for="m in models ?? []" :key="m.name" :value="m.name">
+                {{ m.name }}{{ isMtModel(m.name) ? '（翻译专用）' : '' }}
+              </SelectItem>
             </SelectContent>
           </Select>
         </div>

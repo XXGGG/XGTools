@@ -14,8 +14,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { LazyStore } from '@tauri-apps/plugin-store'
 import { localTranslate } from './bergamot'
 
-/** mt = 本机跑的专用翻译模型（Ollama 里的 Hy-MT3）：不要 Key、不用配置，提示词是它自己那套 */
-export type EngineKind = 'free' | 'ai' | 'local' | 'mt'
+export type EngineKind = 'free' | 'ai' | 'local'
 export type EngineMeta = { id: string; label: string; kind: EngineKind }
 export type AiConfig = { api_key: string; api_url: string; model: string }
 
@@ -25,7 +24,6 @@ export const ENGINES: EngineMeta[] = [
   { id: 'deepl', label: 'DeepL 翻译', kind: 'free' },
   { id: 'mymemory', label: 'MyMemory 翻译', kind: 'free' },
   { id: 'local', label: '本机离线（Bergamot）', kind: 'local' },
-  { id: 'hymt', label: '腾讯 Hy-MT3（本机 Ollama）', kind: 'mt' },
   { id: 'openai', label: 'OpenAI', kind: 'ai' },
   { id: 'claude', label: 'Claude', kind: 'ai' },
   { id: 'gemini', label: 'Gemini', kind: 'ai' },
@@ -76,13 +74,6 @@ export async function translateWith(
   const meta = engineMeta(engine)
   if (!meta) throw new Error(`未知引擎 ${engine}`)
   if (meta.kind === 'local') return { text: await localTranslate(text, target), detected: null }
-  if (meta.kind === 'mt') {
-    const r = await invoke<RawResult>('translate', {
-      request: { text, source_lang: 'auto', target_lang: target, engine, ai_config: null },
-    })
-    if (!r.text?.trim()) throw new Error('返回了空译文')
-    return { text: r.text, detected: null }
-  }
 
   let ai_config: { api_key: string; api_url: string | null; model: string | null; think: boolean } | null = null
   if (meta.kind === 'ai') {

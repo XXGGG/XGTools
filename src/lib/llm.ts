@@ -15,12 +15,18 @@ export type LlmFeature = 'translate' | 'prompt' | 'notes'
 export type LlmCfg = {
   url: string
   model: string
+  /**
+   * 翻译单独用的模型，空 = 跟上面那个一样。
+   * 翻译可以换成专门的翻译模型（比如腾讯 Hy-MT3），提示词、笔记还用通用模型
+   */
+  translateModel: string
   think: Record<LlmFeature, boolean>
 }
 
 export const LLM_DEFAULTS: LlmCfg = {
   url: 'http://127.0.0.1:11434',
   model: 'qwen3.5:9b',
+  translateModel: '',
   think: { translate: false, prompt: false, notes: false },
 }
 
@@ -51,7 +57,7 @@ export async function syncTranslateCustom(c: LlmCfg) {
   await settingsStore.init()
   const cfgs = (await settingsStore.get<Record<string, AiConfig>>('translate_ai_configs')) ?? {}
   const cur = cfgs.custom ?? { api_key: '', api_url: '', model: '' }
-  cfgs.custom = { api_key: cur.api_key || 'ollama', api_url: `${c.url.replace(/\/+$/, '')}/v1`, model: c.model }
+  cfgs.custom = { api_key: cur.api_key || 'ollama', api_url: `${c.url.replace(/\/+$/, '')}/v1`, model: c.translateModel || c.model }
   await settingsStore.set('translate_ai_configs', cfgs)
   await settingsStore.save()
 }
@@ -61,8 +67,11 @@ export async function fromTranslateCustom(cfg: AiConfig) {
   const base = cfg.api_url.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '').replace(/\/v1$/, '')
   if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(base)) return
   const c = await loadLlm()
-  if (c.url === base && c.model === cfg.model) return
-  await saveLlm({ ...c, url: base, model: cfg.model || c.model })
+  const m = cfg.model || c.model
+  // 翻译这边换的模型只算「翻译用的模型」，不去动提示词、笔记用的那个
+  const translateModel = m === c.model ? '' : m
+  if (c.url === base && c.translateModel === translateModel) return
+  await saveLlm({ ...c, url: base, translateModel })
 }
 
 /** 某个功能要不要开思考（模型不支持思考时永远是关） */

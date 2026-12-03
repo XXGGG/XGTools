@@ -50,10 +50,6 @@ pub async fn translate(request: TranslateRequest) -> Result<TranslateResult, Str
         return ai_translate(&request.text, &request.source_lang, &request.target_lang, config, &request.engine).await;
     }
 
-    if request.engine == "hymt" {
-        return hymt_translate(&request.text, &request.target_lang).await;
-    }
-
     if !FREE_ENGINES.contains(&request.engine.as_str()) {
         return Err(format!("不支持的翻译引擎: {}", request.engine));
     }
@@ -508,6 +504,15 @@ async fn ai_translate(
         return Err(format!("{} 需要配置 API Key", engine));
     }
 
+    // 腾讯 Hy-MT 系列是专门的翻译模型：不吃系统提示，要用它训练时那句固定的话
+    // 「将以下文本翻译为 X，只输出译文」，目标语言要写全名。用户在「大模型」里给翻译选了它，就走这条
+    if is_hymt(config) {
+        let target = if tgt.starts_with("zh") { "中文" } else { "英语" };
+        let prompt = format!("将以下文本翻译为{target}，注意只需要输出翻译后的结果，不要额外解释：\n\n{text}");
+        let out = openai_compatible_request("", &prompt, config, engine).await?;
+        return Ok(TranslateResult { text: out.trim().to_string(), detected_lang: None, engine: engine.into() });
+    }
+
     let lang_hint = build_lang_hint(src, tgt);
     let user_msg = if lang_hint.is_empty() {
         text.to_string()
@@ -528,48 +533,9 @@ async fn ai_translate(
     })
 }
 
-// ─── 腾讯 Hy-MT3（本机 Ollama）─────────────────────────
-
-/// Ollama 里拉下来的模型名（ollama pull hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M）
-const HYMT_MODEL: &str = "hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M";
-
-/// Hy-MT3 是专门的翻译模型，不吃系统提示：官方说法是没有默认系统提示，
-/// 用户消息里用它训练时那句固定的话说「翻成什么语言、只输出译文」。
-/// 采样参数也照模型卡给 7B 的推荐值（temperature 0.7 / top_p 0.6 / top_k 20 / 重复惩罚 1.05）。
-/// 走 Ollama 自己的 /api/chat 而不是 OpenAI 兼容接口：后者传不了 top_k 和重复惩罚。
-async fn hymt_translate(text: &str, tgt: &str) -> Result<TranslateResult, String> {
-    let target = if tgt.starts_with("zh") { "中文" } else { "英语" };
-    let prompt = format!("将以下文本翻译为{target}，注意只需要输出翻译后的结果，不要额外解释：\n\n{text}");
-    let body = serde_json::json!({
-        "model": HYMT_MODEL,
-        "messages": [{ "role": "user", "content": prompt }],
-        "stream": false,
-        "keep_alive": "10m",
-        "options": { "temperature": 0.7, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05, "num_ctx": 4096 }
-    });
-    let resp = reqwest::Client::new()
-        .post("http://127.0.0.1:11434/api/chat")
-        .json(&body)
-        .timeout(std::time::Duration::from_secs(120))
-        .send()
-        .await
-        .map_err(|_| "没连上本机 Ollama，先把 Ollama 打开".to_string())?;
-    let status = resp.status();
-    let result: serde_json::Value = resp.json().await.map_err(|e| format!("Hy-MT3 返回解析失败: {e}"))?;
-    if !status.is_success() {
-        let msg = result.get("error").and_then(|e| e.as_str()).unwrap_or("未知错误");
-        if msg.contains("not found") {
-            return Err(format!("还没下载 Hy-MT3，在终端运行：ollama pull {HYMT_MODEL}"));
-        }
-        return Err(format!("Hy-MT3 出错: {msg}"));
-    }
-    let out = result
-        .get("message")
-        .and_then(|m| m.get("content"))
-        .and_then(|c| c.as_str())
-        .map(strip_think)
-        .ok_or("Hy-MT3 返回格式错误")?;
-    Ok(TranslateResult { text: out.trim().to_string(), detected_lang: None, engine: "hymt".into() })
+/// 模型名里带 hy-mt（比如 Ollama 里的 hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M）就是腾讯的翻译专用模型
+fn is_hymt(config: &AiConfig) -> bool {
+    config.model.as_deref().map(|m| m.to_lowercase().contains("hy-mt")).unwrap_or(false)
 }
 
 // ─── 译文手改后,让原文跟着改 ─────────────────────────
@@ -707,18 +673,28 @@ async fn openai_compatible_request(
     let url = url_owned.as_str();
     let model = config.model.as_deref().unwrap_or(default_model);
 
-    let mut body = serde_json::json!({
-        "model": model,
-        "messages": [
+    // 系统提示为空就只发用户那一条（Hy-MT 这类翻译模型不吃系统提示）
+    let messages = if system.is_empty() {
+        serde_json::json!([{ "role": "user", "content": user_msg }])
+    } else {
+        serde_json::json!([
             { "role": "system", "content": system },
             { "role": "user", "content": user_msg }
-        ],
+        ])
+    };
+    let mut body = serde_json::json!({
+        "model": model,
+        "messages": messages,
         "temperature": 0.1
     });
     // 本机模型服务(Ollama / LM Studio 这类填 127.0.0.1 的)跑的多半是带"思考"的模型,
     // 翻译一句先想十秒纯属浪费,还会把想法混进译文。Ollama 的 OpenAI 兼容接口认
     // reasoning_effort:"none" 关掉;只对本机地址加 —— 云端厂商对陌生字段有的直接报错。
-    if url.contains("127.0.0.1") || url.contains("localhost") {
+    if is_hymt(config) {
+        // 模型卡给的推荐采样；它不是思考模型，不发 reasoning_effort（发了 Ollama 会报不支持）
+        body["temperature"] = serde_json::json!(0.7);
+        body["top_p"] = serde_json::json!(0.6);
+    } else if url.contains("127.0.0.1") || url.contains("localhost") {
         if config.think != Some(true) {
             body["reasoning_effort"] = serde_json::json!("none");
         }
