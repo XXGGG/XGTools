@@ -309,6 +309,7 @@ pub fn run() {
             translate_commands::translate,
             translate_commands::sync_source_edit,
             translate_commands::ai_complete,
+            translate_commands::ollama_call,
             translate_commands::download_to_appdata,
             translate_commands::list_models,
             // Convert

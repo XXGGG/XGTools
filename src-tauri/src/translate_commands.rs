@@ -538,6 +538,35 @@ fn is_hymt(config: &AiConfig) -> bool {
     config.model.as_deref().map(|m| m.to_lowercase().contains("hy-mt")).unwrap_or(false)
 }
 
+/// 替前端问本机 Ollama（列模型、看模型能力、聊天）。
+///
+/// 不能在网页里直接 fetch：正式版的页面地址是 http://tauri.localhost，Ollama 默认只认
+/// localhost / 127.0.0.1 这些来源，直接回 403 —— 开发版（http://127.0.0.1:5173）不受影响，
+/// 所以开发时一切正常，装上正式版就「连不上本机 Ollama」（2026-12-04 用户截图）。
+/// 从 Rust 发请求不带来源头，没有这个问题。返回 (状态码, 回包 JSON)。
+#[tauri::command]
+pub async fn ollama_call(
+    url: String,
+    path: String,
+    body: Option<serde_json::Value>,
+) -> Result<(u16, serde_json::Value), String> {
+    let full = format!("{}{}", url.trim_end_matches('/'), path);
+    let client = reqwest::Client::new();
+    let req = match body {
+        Some(b) => client.post(&full).json(&b),
+        None => client.get(&full),
+    };
+    let resp = req
+        .timeout(std::time::Duration::from_secs(300))
+        .send()
+        .await
+        .map_err(|e| format!("连不上本机 Ollama: {e}"))?;
+    let status = resp.status().as_u16();
+    let text = resp.text().await.map_err(|e| e.to_string())?;
+    let json = serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text));
+    Ok((status, json))
+}
+
 // ─── 译文手改后,让原文跟着改 ─────────────────────────
 
 const SYNC_EDIT_SYSTEM_PROMPT: &str = r#"You keep a source text and its translation consistent.

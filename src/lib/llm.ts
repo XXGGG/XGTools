@@ -9,6 +9,7 @@
  * 本机没装 Ollama 或者没有这个模型时，这些功能自己退回原来的做法（翻译链、直译），不报错。
  */
 import { LazyStore } from '@tauri-apps/plugin-store'
+import { invoke } from '@tauri-apps/api/core'
 
 export type LlmFeature = 'translate' | 'prompt' | 'notes'
 
@@ -81,12 +82,21 @@ export async function thinkFor(f: LlmFeature) {
 
 export type LocalModel = { name: string; size: number; think: boolean; vision: boolean }
 
+/**
+ * 问本机 Ollama 一次，走 Rust 转发（ollama_call）而不是网页里 fetch：
+ * 正式版页面的来源是 http://tauri.localhost，Ollama 默认不认，直接 403（开发版不受影响，所以以前没发现）。
+ */
+async function ollama(url: string, path: string, body?: unknown): Promise<{ ok: boolean; status: number; json: any }> {
+  const [status, json] = await invoke<[number, any]>('ollama_call', { url, path, body: body ?? null })
+  return { ok: status >= 200 && status < 300, status, json }
+}
+
 /** 列出本机 Ollama 里的模型，顺便看每个支不支持思考、看图；连不上返回 null */
 export async function listLocalModels(url: string): Promise<LocalModel[] | null> {
   try {
-    const r = await fetch(`${url.replace(/\/+$/, '')}/api/tags`)
+    const r = await ollama(url, '/api/tags')
     if (!r.ok) return null
-    const { models = [] } = await r.json() as { models?: { name: string; size: number }[] }
+    const { models = [] } = r.json as { models?: { name: string; size: number }[] }
     return await Promise.all(models.map(async (m) => {
       const caps = await capabilities(url, m.name)
       return { name: m.name, size: m.size, think: caps.includes('thinking'), vision: caps.includes('vision') }
@@ -99,8 +109,8 @@ export async function listLocalModels(url: string): Promise<LocalModel[] | null>
 
 async function capabilities(url: string, model: string): Promise<string[]> {
   try {
-    const r = await fetch(`${url.replace(/\/+$/, '')}/api/show`, { method: 'POST', body: JSON.stringify({ model }) })
-    return r.ok ? ((await r.json()).capabilities ?? []) : []
+    const r = await ollama(url, '/api/show', { model })
+    return r.ok ? (r.json.capabilities ?? []) : []
   }
   catch {
     return []
@@ -115,14 +125,11 @@ type Msg = { role: 'system' | 'user' | 'assistant'; content: string }
  */
 export async function askLocal(feature: LlmFeature, messages: Msg[], opts: { json?: boolean; temperature?: number } = {}): Promise<string> {
   const c = await loadLlm()
-  const r = await fetch(`${c.url.replace(/\/+$/, '')}/api/chat`, {
-    method: 'POST',
-    body: JSON.stringify({
-      model: c.model, messages, stream: false, think: c.think[feature], keep_alive: '30m',
-      ...(opts.json ? { format: 'json' } : {}),
-      options: { temperature: opts.temperature ?? 0.3, num_ctx: 8192 },
-    }),
+  const r = await ollama(c.url, '/api/chat', {
+    model: c.model, messages, stream: false, think: c.think[feature], keep_alive: '30m',
+    ...(opts.json ? { format: 'json' } : {}),
+    options: { temperature: opts.temperature ?? 0.3, num_ctx: 8192 },
   })
-  if (!r.ok) throw new Error(`本机模型没响应（${r.status}）：${(await r.text()).slice(0, 120)}`)
-  return ((await r.json()).message?.content ?? '').trim()
+  if (!r.ok) throw new Error(`本机模型没响应（${r.status}）：${JSON.stringify(r.json).slice(0, 120)}`)
+  return (r.json?.message?.content ?? '').trim()
 }
