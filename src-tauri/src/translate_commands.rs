@@ -50,6 +50,10 @@ pub async fn translate(request: TranslateRequest) -> Result<TranslateResult, Str
         return ai_translate(&request.text, &request.source_lang, &request.target_lang, config, &request.engine).await;
     }
 
+    if request.engine == "hymt" {
+        return hymt_translate(&request.text, &request.target_lang).await;
+    }
+
     if !FREE_ENGINES.contains(&request.engine.as_str()) {
         return Err(format!("不支持的翻译引擎: {}", request.engine));
     }
@@ -522,6 +526,50 @@ async fn ai_translate(
         detected_lang: None,
         engine: engine.into(),
     })
+}
+
+// ─── 腾讯 Hy-MT3（本机 Ollama）─────────────────────────
+
+/// Ollama 里拉下来的模型名（ollama pull hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M）
+const HYMT_MODEL: &str = "hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M";
+
+/// Hy-MT3 是专门的翻译模型，不吃系统提示：官方说法是没有默认系统提示，
+/// 用户消息里用它训练时那句固定的话说「翻成什么语言、只输出译文」。
+/// 采样参数也照模型卡给 7B 的推荐值（temperature 0.7 / top_p 0.6 / top_k 20 / 重复惩罚 1.05）。
+/// 走 Ollama 自己的 /api/chat 而不是 OpenAI 兼容接口：后者传不了 top_k 和重复惩罚。
+async fn hymt_translate(text: &str, tgt: &str) -> Result<TranslateResult, String> {
+    let target = if tgt.starts_with("zh") { "中文" } else { "英语" };
+    let prompt = format!("将以下文本翻译为{target}，注意只需要输出翻译后的结果，不要额外解释：\n\n{text}");
+    let body = serde_json::json!({
+        "model": HYMT_MODEL,
+        "messages": [{ "role": "user", "content": prompt }],
+        "stream": false,
+        "keep_alive": "10m",
+        "options": { "temperature": 0.7, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05, "num_ctx": 4096 }
+    });
+    let resp = reqwest::Client::new()
+        .post("http://127.0.0.1:11434/api/chat")
+        .json(&body)
+        .timeout(std::time::Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|_| "没连上本机 Ollama，先把 Ollama 打开".to_string())?;
+    let status = resp.status();
+    let result: serde_json::Value = resp.json().await.map_err(|e| format!("Hy-MT3 返回解析失败: {e}"))?;
+    if !status.is_success() {
+        let msg = result.get("error").and_then(|e| e.as_str()).unwrap_or("未知错误");
+        if msg.contains("not found") {
+            return Err(format!("还没下载 Hy-MT3，在终端运行：ollama pull {HYMT_MODEL}"));
+        }
+        return Err(format!("Hy-MT3 出错: {msg}"));
+    }
+    let out = result
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .map(strip_think)
+        .ok_or("Hy-MT3 返回格式错误")?;
+    Ok(TranslateResult { text: out.trim().to_string(), detected_lang: None, engine: "hymt".into() })
 }
 
 // ─── 译文手改后,让原文跟着改 ─────────────────────────

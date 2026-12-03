@@ -162,7 +162,7 @@ async function testAiConnection(engineId: string) {
 function addEngine(id: string) {
   if (!chain.value.includes(id)) chain.value = [...chain.value, id]
   // 加进来的是要配置的那种,顺手把它的配置展开
-  if (ENGINES.find(e => e.id === id)?.kind !== 'free') toggleConfig(id, true)
+  if (['ai', 'local'].includes(ENGINES.find(e => e.id === id)?.kind ?? '')) toggleConfig(id, true)
 }
 function removeEngine(id: string) {
   chain.value = chain.value.filter(e => e !== id)
@@ -187,7 +187,7 @@ function toggleConfig(id: string, forceOpen = false) {
           <span class="w-4 text-xs text-muted-foreground tabular-nums text-center">{{ i + 1 }}</span>
           <span class="text-sm flex-1 truncate">{{ engineLabel(id) }}</span>
           <span v-if="engineWarn(id)" class="text-xs text-amber-400 shrink-0">{{ engineWarn(id) }}</span>
-          <Button v-if="ENGINES.find(e => e.id === id)?.kind !== 'free'" variant="ghost" size="icon-sm"
+          <Button v-if="['ai', 'local'].includes(ENGINES.find(e => e.id === id)?.kind ?? '')" variant="ghost" size="icon-sm"
             :title="t('translate.configure')" @click="toggleConfig(id)">
             <span class="icon-[lucide--settings-2] w-3.5 h-3.5" :class="configOpen === id ? 'text-foreground' : 'text-muted-foreground'" />
           </Button>
