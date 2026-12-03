@@ -190,6 +190,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(ocr_commands::OcrState {
             ocr: std::sync::Mutex::new(None),
+            ocr_ru: std::sync::Mutex::new(None),
             initializing: std::sync::atomic::AtomicBool::new(false),
         })
         .manage(window_detect::ComThread::spawn())
