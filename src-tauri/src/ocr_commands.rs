@@ -1,5 +1,8 @@
+use paddle_ocr_rs::crnn_net::CrnnNet;
 use paddle_ocr_rs::ocr_lite::OcrLite;
-use paddle_ocr_rs::ocr_result::TextBlock;
+use paddle_ocr_rs::ocr_result::{TextBlock, TextBox};
+use paddle_ocr_rs::ocr_utils::OcrUtils;
+use std::collections::HashMap;
 use serde::Serialize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,33 +16,9 @@ pub struct OcrResult {
 
 pub struct OcrState {
     pub ocr: Mutex<Option<OcrLite>>,
-    /// 认俄语（西里尔字母）的第二套识字模型（PP-OCRv5 eslav，俄 / 乌 / 白俄 / 保加利亚 + 英文）。
-    /// 中文那套只认中英文，看到 Вход 这种字认不出来，截图翻译也就拿不到字（2026-12-04 用户问）。
-    /// 文件不在（比如新克隆的仓库没拷这两个文件）就是 None，截图翻译照旧只认中英文
-    pub ocr_ru: Mutex<Option<OcrLite>>,
+    /// 装了的识字语言包（俄、日、韩、拉丁……），每个只有一个识字模型。见 ocr_packs.rs
+    pub packs: Mutex<Vec<(&'static str, CrnnNet)>>,
     pub initializing: AtomicBool,
-}
-
-const RU_REC: &str = "eslav_PP-OCRv5_mobile_rec_infer.onnx";
-/// 字表：第一行 # 是 CTC 的空白位、最后一行是空格，中间 517 个字。模型里没带字表，只能另给文件
-const RU_DICT: &str = "eslav_dict.txt";
-
-/// 一段文字里有没有西里尔字母
-fn has_cyrillic(s: &str) -> bool {
-    s.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
-}
-
-/// 有没有拉丁字母里没有的西里尔字母（д и я ж ……）。
-/// 只靠「有西里尔字母」不行：俄语那套会把英文大写 HOME TOP BOX 认成长得一样的 НОМЕ ТОР ВОХ，
-/// 这种字形两边都有的字母不算数
-fn has_distinct_cyrillic(s: &str) -> bool {
-    const LOOKALIKE: &str = "АВЕКМНОРСТХаеорсхуѕіјӏ";
-    s.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c) && !LOOKALIKE.contains(c))
-}
-
-/// 一段文字里有没有汉字
-fn has_cjk(s: &str) -> bool {
-    s.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
 }
 
 /// 初始化 OCR 模型（首次调用时加载，之后跳过）
@@ -120,32 +99,11 @@ pub async fn ocr_init(
     .await
     .map_err(|e| { state.initializing.store(false, Ordering::SeqCst); format!("Task join error: {}", e) })?;
 
-    // 俄语那套：检测、方向两个模型和中文共用，只换识字模型。缺文件就跳过，不算失败
-    let ru_rec = ocr_dir.join(RU_REC);
-    let ru_dict = ocr_dir.join(RU_DICT);
-    if ru_rec.exists() && ru_dict.exists() {
-        let paths = (det_path.clone(), cls_path.clone(), ru_rec, ru_dict);
-        let ru = tokio::task::spawn_blocking(move || {
-            let mut o = OcrLite::new();
-            o.init_models_with_dict(
-                &paths.0.to_string_lossy(),
-                &paths.1.to_string_lossy(),
-                &paths.2.to_string_lossy(),
-                &paths.3.to_string_lossy(),
-                1,
-            )
-            .map(|_| o)
-            .map_err(|e| e.to_string())
-        })
-        .await;
-        match ru {
-            Ok(Ok(o)) => {
-                *state.ocr_ru.lock().map_err(|e| e.to_string())? = Some(o);
-                eprintln!("[OCR] Cyrillic model ready");
-            }
-            Ok(Err(e)) => eprintln!("[OCR] Cyrillic model failed, skip: {e}"),
-            Err(e) => eprintln!("[OCR] Cyrillic model task failed, skip: {e}"),
-        }
+    // 装了的识字语言包（俄、日、韩、拉丁……）。坏了的跳过，不算失败
+    let app2 = app.clone();
+    if let Ok(list) = tokio::task::spawn_blocking(move || crate::ocr_packs::load_installed(&app2)).await {
+        eprintln!("[OCR] packs ready: {:?}", list.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+        *state.packs.lock().map_err(|e| e.to_string())? = list;
     }
 
     match ocr_result {
@@ -189,16 +147,16 @@ pub async fn ocr_detect(
         let mut guard = state.ocr.lock().map_err(|e| e.to_string())?;
         guard.take().ok_or("OCR not initialized")?
     };
-    let mut ocr_ru = state.ocr_ru.lock().map_err(|e| e.to_string())?.take();
+    let mut packs = std::mem::take(&mut *state.packs.lock().map_err(|e| e.to_string())?);
 
-    let (ocr_back, ru_back, detect_result) = tokio::task::spawn_blocking(move || {
+    let (ocr_back, packs_back, detect_result) = tokio::task::spawn_blocking(move || {
         // 解码 PNG → DynamicImage
         let image = match image::load(
             std::io::Cursor::new(&png_data),
             image::ImageFormat::Png,
         ) {
             Ok(img) => img,
-            Err(e) => return (ocr, ocr_ru, Err(format!("Failed to decode PNG: {}", e))),
+            Err(e) => return (ocr, packs, Err(format!("Failed to decode PNG: {}", e))),
         };
 
         let rgb_image = image.to_rgb8();
@@ -223,35 +181,50 @@ pub async fn ocr_detect(
             Ok(mut result) => {
                 eprintln!("[OCR] Found {} text blocks", result.text_blocks.len());
                 /*
-                  有不含汉字的块，就用俄语那套再认一遍（纯中文截图不多花时间）。
-                  不能按「把握低」来挑：中文那套把 Вход 认成 BxOA 还有 0.94 的把握，西里尔字母在它眼里
-                  就是长得像的拉丁字母。两套的检测模型和参数完全一样，切出来的框一一对应；
-                  某个框俄语那套认出了西里尔字母、自己也有把握，就换成俄语的结果。
-                  俄语那套也认英文，英文截图它认出来还是拉丁字母，不会被换。
+                  语言包：检测只做了一次，把同一批框裁出来，交给每个装了的包各自再认一遍，
+                  按文字特征挑（规则见 ocr_packs::accept）。几个包都认得上时取把握最高的。
                 */
-                let doubtful = result.text_blocks.iter().any(|b| !has_cjk(&b.text));
-                if let (true, Some(ru)) = (doubtful, ocr_ru.as_mut()) {
-                    if let Ok(r) = ru.detect_angle_rollback(&rgb_image, 50, max_size, 0.5, 0.3, 1.6, false, false, 0.9) {
-                        if r.text_blocks.len() == result.text_blocks.len() {
-                            for (b, rb) in result.text_blocks.iter_mut().zip(r.text_blocks) {
-                                let distinct = has_distinct_cyrillic(&rb.text) && rb.text_score >= 0.6;
-                                let surer = has_cyrillic(&rb.text) && rb.text_score > b.text_score + 0.05;
-                                if !has_cjk(&b.text) && (distinct || surer) {
-                                    b.text = rb.text;
-                                    b.text_score = rb.text_score;
-                                }
+                if !packs.is_empty() && !result.text_blocks.is_empty() {
+                    let boxes: Vec<TextBox> = result.text_blocks.iter()
+                        .map(|b| TextBox { points: b.box_points.clone(), score: b.box_score })
+                        .collect();
+                    let parts = OcrUtils::get_part_images(&rgb_image, &boxes);
+                    let mut best: Vec<Option<(String, f32)>> = vec![None; parts.len()];
+                    for (id, net) in packs.iter_mut() {
+                        // 只把这个包可能认得更好的块交给它（规则见 ocr_packs::worth_trying）
+                        let idx: Vec<usize> = (0..parts.len())
+                            .filter(|&i| crate::ocr_packs::worth_trying(id, &result.text_blocks[i].text))
+                            .collect();
+                        if idx.is_empty() {
+                            continue;
+                        }
+                        let sub: Vec<_> = idx.iter().map(|&i| parts[i].clone()).collect();
+                        let Ok(lines) = net.get_text_lines(&sub, &HashMap::new(), 0.0) else { continue };
+                        for (&i, line) in idx.iter().zip(lines) {
+                            let b = &result.text_blocks[i];
+                            if !crate::ocr_packs::accept(id, &b.text, b.text_score, &line.text, line.text_score) {
+                                continue;
+                            }
+                            if best[i].as_ref().map_or(true, |(_, s)| line.text_score > *s) {
+                                best[i] = Some((line.text, line.text_score));
                             }
                         }
                     }
+                    for (b, pick) in result.text_blocks.iter_mut().zip(best) {
+                        if let Some((t, s)) = pick {
+                            b.text = t;
+                            b.text_score = s;
+                        }
+                    }
                 }
-                (ocr, ocr_ru, Ok(OcrResult {
+                (ocr, packs, Ok(OcrResult {
                     text_blocks: result.text_blocks,
                     scale_factor,
                 }))
             },
             Err(e) => {
                 eprintln!("[OCR] Detection failed: {}", e);
-                (ocr, ocr_ru, Err(format!("OCR detection failed: {}", e)))
+                (ocr, packs, Err(format!("OCR detection failed: {}", e)))
             },
         }
     })
@@ -263,7 +236,7 @@ pub async fn ocr_detect(
         let mut guard = state.ocr.lock().map_err(|e| e.to_string())?;
         *guard = Some(ocr_back);
     }
-    *state.ocr_ru.lock().map_err(|e| e.to_string())? = ru_back;
+    *state.packs.lock().map_err(|e| e.to_string())? = packs_back;
 
     detect_result
 }
@@ -273,6 +246,6 @@ pub async fn ocr_detect(
 pub fn ocr_release(state: State<'_, OcrState>) -> Result<(), String> {
     let mut guard = state.ocr.lock().map_err(|e| e.to_string())?;
     *guard = None;
-    *state.ocr_ru.lock().map_err(|e| e.to_string())? = None;
+    state.packs.lock().map_err(|e| e.to_string())?.clear();
     Ok(())
 }

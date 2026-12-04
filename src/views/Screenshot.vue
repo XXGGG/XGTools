@@ -18,6 +18,7 @@ import { useI18n } from '@/i18n'
 */
 import { syncAllShortcuts, displayShortcut } from '@/lib/shortcuts'
 import ColorPicker from '@/components/ColorPicker.vue'
+import OcrPacks from '@/components/settings/OcrPacks.vue'
 
 const { t } = useI18n()
 
@@ -609,6 +610,9 @@ const bgColorPresets = [
               {{ isRecordingTranslateShortcut ? t('screenshot.pressKeys') : displayShortcut(screenshotTranslateShortcut) }}
             </Button>
           </div>
+
+          <!-- 识字语言：中英文内置，其他文字按需下载 -->
+          <OcrPacks />
 
         </div>
       </div>

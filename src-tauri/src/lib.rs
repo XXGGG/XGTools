@@ -29,6 +29,7 @@ mod vault_history;
 mod vault_trash;
 mod vault_watch;
 mod file_search_commands;
+mod ocr_packs;
 mod tray;
 
 #[cfg(windows)]
@@ -190,7 +191,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(ocr_commands::OcrState {
             ocr: std::sync::Mutex::new(None),
-            ocr_ru: std::sync::Mutex::new(None),
+            packs: std::sync::Mutex::new(Vec::new()),
             initializing: std::sync::atomic::AtomicBool::new(false),
         })
         .manage(window_detect::ComThread::spawn())
@@ -311,6 +312,10 @@ pub fn run() {
             translate_commands::sync_source_edit,
             translate_commands::ai_complete,
             translate_commands::ollama_call,
+            // 截图识字语言包
+            ocr_packs::ocr_packs_list,
+            ocr_packs::ocr_pack_install,
+            ocr_packs::ocr_pack_remove,
             translate_commands::download_to_appdata,
             translate_commands::list_models,
             // Convert

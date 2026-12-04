@@ -41,6 +41,8 @@ atree = "0.5.2"
 rayon = "1.10"
 thiserror = "2"
 dirs = "6"
+# 截图识字语言包下载完核对指纹（见 ocr_packs.rs）
+sha2 = "0.10"
 
 paddle-ocr-rs = "0.6"
 ort = { version = "=2.0.0-rc.10", default-features = false }

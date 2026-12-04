@@ -7858,7 +7858,7 @@ dependencies = [
 
 [[package]]
 name = "xgtools"
-version = "0.17.5"
+version = "0.17.6"
 dependencies = [
  "arboard",
  "atree",
@@ -7880,6 +7880,7 @@ dependencies = [
  "rtree_rs",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
