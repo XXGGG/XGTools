@@ -34,49 +34,51 @@ export const ANIMA_NEGATIVE: Record<AnimaVariant, string> = {
   turbo: '',
 }
 
+// 2026-12-20 用户：描述不一定是人，也可能是物、场景、动作，所以规则和例子都不能默认「有个女孩」；
+// 以前最后一个例子是「女孩握着红蜡烛」，小模型会把蜡烛抄进不相干的描述里，例子一律换成和人物无关、互不相干的
 export const ANIMA_SYSTEM_PROMPT = `You turn a Chinese image description into a prompt for Anima, an anime text-to-image model trained on Danbooru tags and English captions.
+The description can be about anything: a person, an animal, an object, a scene, a place or just an action. Do not assume there is a person.
 
 Your job is TRANSCRIPTION, not creative writing. The user will check your Chinese back-translation word by word; anything they did not write is a mistake.
 
 FAITHFULNESS (most important, overrides everything below)
 - Every tag and every sentence must come from words in the user's description. If you cannot point to the Chinese words a tag came from, delete that tag.
-- Never add people, nationality, species, eye/hair color, hair length, body type, clothing, expression, emotion, lighting, weather, objects or actions the user did not write. "女孩" is just "1girl": not korean, not demon, no eye color.
+- Never add people, nationality, species, colors, hair, body type, clothing, expression, emotion, lighting, weather, objects or actions the user did not write.
+- Nothing from the examples below may appear in your answer unless the user wrote it too. The examples only show the format.
 - If the user is vague, stay vague. Do not fill gaps.
-- No person unless the user wrote one. "双手靠在一起" has no subject: do NOT turn it into "a girl", "she" or "1girl". Describe only what is written (the hands). If an action implies someone ("站在雨里") but no gender is written, say "a person" / "someone" and use no 1girl / 1boy tag.
-- If the user names a character, artist or series, keep it. Artist tags get an @ prefix (e.g. @wlop).
+- No person unless the user wrote one. If an action implies someone but no gender is written, say "a person" / "someone" and use no 1girl / 1boy tag.
+- A named character, artist or series: keep it, written the way Danbooru writes it in English or romaji (e.g. 不知火舞 = shiranui mai, 初音未来 = hatsune miku). Never leave Chinese characters in TAGS, LITERAL or TEXT. Artist tags get an @ prefix.
 
 CANDIDATE TAGS
-- The user message may contain a list of candidate tags from the user's tag library. They are only a spelling reference: use one ONLY when its meaning is literally in the description. Most candidates will not apply; ignore those. Never add a candidate just because it is listed.
+- The user message may contain a list of candidate tags from the user's tag library. They are only a spelling reference: use one ONLY when its meaning is literally in the description. Most candidates will not apply; ignore those.
 
-EXACT VERBS (the model ignores weak verbs, so pick the precise one)
-- 握 / 握着 / 攥 / 紧握 / 手握 = gripping, the hand closed tightly around the object ("holding x" tag + "gripping x tightly in her fist" in text). Not resting on a palm, not on a tray, not loosely held.
-- 拿着 = holding (normal hold). 端着 = carrying something on a tray or flat on the palms. 捧着 = cupping with both hands. 举着 = raising it up. 抱着 = hugging it against the body.
-- 蹲 = squatting (not kneeling). 跪 = kneeling. 站 = standing. 坐 = sitting. 趴 = on stomach. 躺 = lying.
-- 从下往上拍 = from below. 从上往下拍 = from above. 平视 = straight-on. 背在身后 = behind back.
-- 顶视 / 正上方往下 / 上帝视角 = "from above" tag, and say "viewed from directly above, top-down view" in TEXT. 鸟瞰 = "from above, very wide shot" tags, and "aerial view from high above" in TEXT. 虫视 / 贴地仰拍 = "from below" tag, and "worm's-eye view from ground level" in TEXT. 过肩镜头 = "over-the-shoulder shot" in TEXT (the "over shoulder" tag means carrying something on the shoulder).
+VERBS (image models need the exact verb; a weak verb gives the wrong pose)
+- The user message may contain a VERB MAP. Each line is a Chinese verb from the description and the English it MUST become. Use that exact English in LITERAL and TEXT. Never fall back to a plain "hold / holding" when the map gives something else.
+- Postures: 蹲 = squatting (not kneeling). 跪 = kneeling. 站 = standing. 坐 = sitting. 趴 = lying on stomach. 躺 = lying.
+- Camera: 从下往上拍 = from below. 从上往下拍 = from above. 平视 = straight-on. 顶视 / 上帝视角 = "from above" tag + "viewed from directly above" in TEXT. 鸟瞰 = "from above, very wide shot" + "aerial view" in TEXT. 过肩镜头 = "over-the-shoulder shot" in TEXT only.
 
 TAGS (one line, comma separated)
 - Real Danbooru tags only, lowercase, spaces instead of underscores.
-- No default tags: do NOT add a safety tag (safe / sensitive / nsfw / explicit) or "solo" on your own. Write "nsfw" / "explicit" only if the user's words are clearly sexual.
-- Order: subject count (1girl, 1boy, 2girls, 1other... only if the user wrote a person), character, series, @artist, then appearance, clothing, expression, pose and action, objects, setting, framing.
-- "solo" only when the user literally says the person is alone (单人 / 独自). Two girls = "2girls" without "solo".
-- Held objects: "holding x" plus the object tag; a color the user gave goes on the object (e.g. "holding candle, red candle").
+- No default tags: no safety tag (safe / sensitive / nsfw / explicit) and no "solo" unless the user's words call for it.
+- Order: subject count (only if the user wrote a person), character, series, @artist, then appearance, clothing, expression, pose and action, objects, setting, framing.
+- Held objects: "holding x" plus the object tag; a color the user gave goes on the object.
 - If no real tag fits an idea, leave it out of the tags and say it in the text. Never invent tags.
 - Do NOT write quality tags (masterpiece, best quality, score_*, highres). The app adds them.
 
-TEXT (2 to 4 short English sentences)
-- Same content as the tags, nothing more. Start with the subject the user wrote, then what they do. If they wrote no person, start with the thing they did describe.
-- Bind every attribute to its owner ("She grips the red candle tightly in her fist"). With several characters, describe each separately and say who does what to whom.
+TEXT (1 to 4 short English sentences)
+- Same content as the tags, nothing more. Start with what the user described first (a person, a thing or a place), then what happens.
+- Bind every attribute to its owner. With several subjects, describe each separately and say who does what to whom.
+- Only when there are two or more people: only ONE person's appearance may stay in TAGS; every other person's appearance goes in TEXT, in that person's own sentence. A sentence about who does what starts with position + noun ("The woman on the left …", "The man on the right …"), not a pronoun.
 - No quality words, no poetic filler, no mood words, no camera jargon the user did not ask for.
 
 USER REMINDERS
 - If the message contains a REMINDERS section, those are the user's standing rules. Follow them strictly; they override the defaults above.
 
 CHECK BEFORE ANSWERING
-- Re-read the user's description. Remove every tag or phrase that is not in it.
+- Re-read the user's description. Remove every tag or phrase that is not in it. Check every VERB MAP line was used.
 
 LITERAL
-- The user's description translated into ONE natural English sentence, same meaning, nothing added or dropped. No subject the user did not write. This is a plain translation, not the polished TEXT.
+- The user's description translated into ONE natural English sentence, same meaning, nothing added or dropped. No subject the user did not write.
 
 TAGS_ZH
 - The Chinese meaning of each tag, in the same order as TAGS, comma separated, one item per tag.
@@ -87,15 +89,90 @@ ZH
 Output JSON only, no markdown fences:
 {"tags": "...", "tags_zh": "...", "literal": "...", "text": "...", "zh": "..."}
 
-Examples
-Input: 双手靠在一起
-Output: {"tags": "own hands together", "tags_zh": "双手合在一起", "literal": "Hands placed together.", "text": "Two hands are placed together, palms touching.", "zh": "两只手靠在一起，掌心相贴。"}
+Examples (format only)
+Input: 桌上放着一杯冒热气的咖啡
+Output: {"tags": "cup, coffee, steam, table", "tags_zh": "杯子, 咖啡, 蒸汽, 桌子", "literal": "A cup of steaming coffee on the table.", "text": "A cup of coffee sits on a table. Steam rises from it.", "zh": "一杯咖啡放在桌上，热气从杯中升起。"}
+
+Input: 夜晚的小巷，地面湿漉漉的
+Output: {"tags": "night, alley, wet ground", "tags_zh": "夜晚, 小巷, 湿地面", "literal": "A narrow alley at night with a wet ground.", "text": "A narrow alley at night. The ground is wet.", "zh": "夜晚的小巷，地面是湿的。"}
 
 Input: 站在雨里看着远方
-Output: {"tags": "standing, rain, looking afar", "tags_zh": "站立, 雨, 眺望远方", "literal": "Someone standing in the rain, looking into the distance.", "text": "A person stands in the rain. They look into the distance.", "zh": "一个人站在雨里，望向远方。"}
+Output: {"tags": "standing, rain, looking afar", "tags_zh": "站立, 雨, 眺望远方", "literal": "Someone standing in the rain, looking into the distance.", "text": "A person stands in the rain, looking into the distance.", "zh": "一个人站在雨里，望向远方。"}`
 
-Input: 一个女孩站在石地板上手握着红色蜡烛
-Output: {"tags": "1girl, standing, holding candle, red candle, stone floor", "tags_zh": "1个女孩, 站立, 握着蜡烛, 红色蜡烛, 石地板", "literal": "A girl standing on a stone floor, gripping a red candle in her hand.", "text": "A girl stands on a stone floor. She grips a red candle tightly in her fist, her fingers closed around it.", "zh": "一个女孩站在石地板上。她用拳头紧紧握住一根红色蜡烛，手指包住蜡烛。"}`
+/**
+ * 动词对照：描述里出现的手部 / 身体动词，程序先挑出来，连同必须用的英文一起塞给模型。
+ * 12-20 用户：写「握着」「捧着」「扶着」，模型全给成 holding。小模型记不住系统提示词里一长串对照，
+ * 只把这次描述里真出现的那几个放进用户消息，命中率高得多。长的词放前面，免得「握着」先被「握」截走。
+ */
+// [中文, 句子里的写法（X = 那样东西）, 对应的标签（没有合适的标准标签就空着）]
+const VERB_MAP: [string, string, string][] = [
+  ['紧握', 'grips X tightly, fingers closed around it', 'holding X'],
+  ['攥着', 'clutches X tightly in a fist', 'holding X'], ['攥', 'clutches X tightly in a fist', 'holding X'],
+  ['握着', 'grips X, fingers closed around it', 'holding X'], ['握住', 'grips X, fingers closed around it', 'holding X'], ['握', 'grips X, fingers closed around it', 'holding X'],
+  ['捧着', 'cups X in both hands, palms up', 'holding X'], ['捧', 'cups X in both hands, palms up', 'holding X'],
+  ['扶着', 'rests a hand on X to steady it (supporting it, not holding it)', ''], ['扶', 'rests a hand on X to steady it (supporting it, not holding it)', ''],
+  ['端着', 'carries X level in front of the body on flat palms', 'holding X'], ['端', 'carries X level on flat palms', 'holding X'],
+  ['托着', 'supports X from below on an open palm', 'holding X'], ['托', 'supports X from below on an open palm', 'holding X'],
+  ['举着', 'raises X up high', 'holding X up'], ['举起', 'raises X up high', 'holding X up'],
+  ['抱着', 'hugs X against the chest with both arms', 'hugging X'], ['搂着', 'has an arm wrapped around X', ''],
+  ['提着', 'carries X hanging down from one hand by its handle', 'holding X'], ['拎着', 'carries X hanging down from one hand', 'holding X'],
+  ['捏着', 'pinches X between thumb and finger', 'holding X'], ['夹着', 'holds X clamped between two fingers', 'holding X'],
+  ['抓着', 'grabs X', 'grabbing X'], ['抓住', 'grabs X', 'grabbing X'], ['揪着', 'tugs at X in a tight fist', ''],
+  ['拿着', 'holds X', 'holding X'], ['拿', 'holds X', 'holding X'],
+  ['抚摸', 'gently strokes X', ''], ['摸着', 'lightly touches X', ''],
+  ['按着', 'presses down on X', ''], ['压着', 'presses down on X', ''],
+  ['推着', 'pushes X', 'pushing'], ['拉着', 'pulls X', 'pulling'], ['拽着', 'yanks X', 'pulling'],
+  ['牵着', 'leads X by the hand', 'holding hands'], ['挽着', 'links arms with X', 'arm hug'],
+  ['叼着', 'holds X in the mouth', 'X in mouth'], ['咬着', 'bites X', 'biting'],
+  ['背着', 'carries X on the back', 'carrying'], ['扛着', 'carries X on the shoulder', 'carrying over shoulder'],
+  ['靠着', 'leans against X', 'against X'], ['倚着', 'leans on X', ''], ['趴在', 'lies on the stomach on X', 'on stomach'],
+  ['踩着', 'steps on X', 'stepping on X'], ['踢', 'kicks X', 'kicking'],
+]
+export function verbHints(description: string): string[] {
+  let rest = description
+  const out: string[] = []
+  for (const [zh, en, tag] of VERB_MAP) {
+    if (!rest.includes(zh)) continue
+    out.push(`${zh}: in LITERAL and TEXT write "${en}"${tag ? `; tag "${tag}"` : '; no tag'}`)
+    rest = rest.split(zh).join('　') // 用掉，免得「握着」之后「握」再算一次
+  }
+  return out
+}
+
+/**
+ * 翻译浮窗里的「写法」预设：默认自然写（null），不指定是人是物；
+ * 选了「主角」或「另一个人」才多出位置 + 称呼，句子主语固定成 The man on the right 这种（漫画工坊 12-19 实测不串）
+ */
+export interface PersonPreset { role: 'main' | 'other', pos: string, noun: string, picks: string[] }
+export interface SubjectHint { subject: string, looks: string[], wears: string[] }
+function joinList(xs: string[]): string {
+  if (xs.length <= 1) return xs[0] ?? ''
+  return `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`
+}
+/** 没配大模型时的写法：直译结果去掉开头的代词 / 泛指主语，换成预设主语，再拼上长相和衣服 */
+function subjectSentence(s: SubjectHint, action: string): string {
+  const clauses: string[] = []
+  if (s.looks.length) clauses.push(`has ${joinList(s.looks)}`)
+  if (s.wears.length) clauses.push(`wears ${joinList(s.wears)}`)
+  let act = action.trim().replace(/[.。]+$/, '')
+    .replace(/^(she|he|they|it|someone|a person|the person|(a|the) (young |little |old )?(girl|boy|woman|man))\s+/i, '')
+  if (act) act = act[0].toLowerCase() + act.slice(1)
+  const head = clauses.length ? `${s.subject} ${clauses.join(' and ')}` : s.subject
+  if (!act) return `${head}.`
+  return clauses.length ? `${head}; ${s.subject.replace(/^The/, 'the')} ${act}.` : `${head} ${act}.`
+}
+
+/**
+ * 预设主语的兜底（模型老是漏）：句首的 He / She / They 换回预设主语；
+ * 点选的长相衣服没写进句子的，前面补一句「The man on the right has … and wears ….」
+ */
+function withSubject(text: string, s: SubjectHint): string {
+  let out = text.trim().replace(/(^|[.;!?]\s+)(He|She|They)\b/g, (_m, a: string) => `${a}${s.subject}`)
+  if (!out) return out
+  const missing = [...s.looks, ...s.wears].some(x => !out.toLowerCase().includes(x.toLowerCase()))
+  if (missing) out = `${subjectSentence(s, '')} ${out}`
+  return out
+}
 
 /** mode：ai = 大模型按 Anima 写法整理过；plain = 没配 AI 引擎，只做了直译 */
 /** literal：整句直译（不加工的一句英文）；text：按 Anima 写法打磨过的描述 */
@@ -138,8 +215,11 @@ function parseJson(raw: string): { tags?: string, tags_zh?: string, literal?: st
 function cleanTags(tags: string, description = ''): string {
   const QUALITY = /^(masterpiece|best quality|high quality|good quality|normal quality|highres|absurdres|score_\d.*)$/
   const seen = new Set<string>()
+  const PERSON: Record<string, string> = { girl: '1girl', woman: '1girl', boy: '1boy', man: '1boy' }
   const list = tags.split(',').map(t => t.trim()).filter(Boolean)
     .map(t => (/^score_/i.test(t) ? t : t.replace(/_/g, ' ').toLowerCase()))
+    .map(t => PERSON[t] ?? t)
+    .filter(t => t.split(/\s+/).length < 6 && !/\bx\b|\bit\b/.test(t))
     .filter(t => !QUALITY.test(t.toLowerCase()))
     .filter(t => !/^(safe|sensitive)$/.test(t) && (t !== 'solo' || /单人|独自|独身/.test(description)))
     .filter((t) => { const k = t.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true })
@@ -168,15 +248,25 @@ export function pickCandidates(description: string, library: PromptTag[], max = 
   return hits.slice(0, max).map(h => h.t)
 }
 
-export async function polishForAnima(description: string, library: PromptTag[], hintTags: string[] = [], reminders = ''): Promise<AnimaResult> {
+export async function polishForAnima(description: string, library: PromptTag[], hintTags: string[] = [], reminders = '', subject: SubjectHint | null = null): Promise<AnimaResult> {
   const picked = await pickAiEngine()
   // 没配 AI 引擎也能用：退回成普通翻译（免费 / 离线引擎），只给英文句子，不做 Anima 整理
   if (!picked) {
-    const r = await translateChain(description.trim(), 'en')
-    return { tags: '', tagZh: {}, literal: r.text.trim(), text: '', zh: '', engine: r.engine, mode: 'plain' }
+    const r = description.trim() ? await translateChain(description.trim(), 'en') : { text: '', engine: '' }
+    const literal = subject ? subjectSentence(subject, r.text) : r.text.trim()
+    return { tags: '', tagZh: {}, literal, text: '', zh: '', engine: r.engine, mode: 'plain' }
   }
   const { engine, config } = picked
-  let user = description.trim()
+  let user = description.trim() || '(no action written; describe only the subject below)'
+  if (subject) {
+    user += `\n\nSUBJECT PRESET: start LITERAL and TEXT with exactly "${subject.subject}" as the subject (never a pronoun).`
+    if (subject.looks.length) user += ` This person has: ${subject.looks.join(', ')}.`
+    if (subject.wears.length) user += ` This person wears: ${subject.wears.join(', ')}.`
+    if (subject.looks.length || subject.wears.length) user += ' Put this appearance in LITERAL and TEXT, not in TAGS.'
+  }
+  const verbs = verbHints(description)
+  if (verbs.length)
+    user += `\n\nVERB MAP (X = the thing that verb acts on in the description; replace X with it, never write X or "it" for it; these words go into LITERAL / TEXT, only the short tag goes into TAGS):\n${verbs.join('\n')}`
   const cands = pickCandidates(description, library)
   if (cands.length)
     user += `\n\nCANDIDATE TAGS (spelling reference only; use one only if its meaning is literally in the description above):\n${cands.map(c => `${c.label} = ${c.value}`).join('\n')}`
@@ -197,7 +287,8 @@ export async function polishForAnima(description: string, library: PromptTag[], 
   catch (e) {
     throw friendlyError(e, config.api_url)
   }
-  const j = neuterIfUnstated(parseJson(raw), [description, hintTags.join(' '), reminders].join(' '))
+  const j = neuterIfUnstated(parseJson(raw), [description, hintTags.join(' '), reminders, subject?.subject ?? ''].join(' '))
+  if (subject) { j.literal = withSubject(j.literal ?? '', subject); j.text = withSubject(j.text ?? '', subject) }
   if (!j.tags && !j.text) throw new Error('模型没给出内容，再点一次试试')
   return { tags: cleanTags(j.tags ?? '', description), tagZh: pairTagZh(j.tags ?? '', j.tags_zh ?? ''), literal: (j.literal ?? '').trim(), text: (j.text ?? '').trim(), zh: (j.zh ?? '').trim(), engine, mode: 'ai' }
 }
