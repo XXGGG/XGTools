@@ -70,6 +70,13 @@ interface SelectedTag extends PromptTag {
   mods?: Partial<Record<ModGroup, ModItem>>
   /** 从 Anima 页「嵌入标签」进来的一整句英文：输出时用括号包起来，单独排在最后一层 */
   sentence?: boolean
+  /**
+   * 词库里没有的词，粘贴进来时它那一行大多数词所在的层。
+   * 以前不认识的词一律掉进「其他」，转一圈回来原来写在衣服那行的词跑到了最后一行（漫画工坊 12-19 反馈）
+   */
+  layerHint?: string
+  /** 用中文加进来、走了机器翻译的词：这是用户输入的中文原文。标签上会同时露出英文，翻错了一眼能看出来 */
+  zhSrc?: string
 }
 const selectedTags = selectedStore.data
 
@@ -224,16 +231,27 @@ function adjustWeight(value: string, delta: number) {
   const weight = Math.abs(next - 1) < 1e-9 ? undefined : next
   selectedTags.value[idx] = { ...selectedTags.value[idx], weight }
 }
+// 有的模型权重要给到 1.5~2 才看得出来，一次 0.05 太慢：按住 Shift 一次 0.25；右键菜单里还有 1 / 1.3 / 1.5 / 2 四个快捷档
+const WEIGHT_STEP_BIG = 0.25
+const WEIGHT_PRESETS = [1, 1.3, 1.5, 2]
+function setWeight(value: string, w: number) {
+  const idx = selectedTags.value.findIndex(t => t.value === value)
+  if (idx < 0)
+    return
+  const weight = Math.abs(w - 1) < 1e-9 ? undefined : Math.min(WEIGHT_MAX, Math.max(WEIGHT_MIN, w))
+  selectedTags.value[idx] = { ...selectedTags.value[idx], weight }
+}
 useEventListener(window, 'keydown', (e: KeyboardEvent) => {
   if (!e.ctrlKey || !hoveredTagValue.value)
     return
+  const step = e.shiftKey ? WEIGHT_STEP_BIG : WEIGHT_STEP
   if (e.key === 'ArrowUp') {
     e.preventDefault()
-    adjustWeight(hoveredTagValue.value, WEIGHT_STEP)
+    adjustWeight(hoveredTagValue.value, step)
   }
   else if (e.key === 'ArrowDown') {
     e.preventDefault()
-    adjustWeight(hoveredTagValue.value, -WEIGHT_STEP)
+    adjustWeight(hoveredTagValue.value, -step)
   }
 })
 
@@ -540,22 +558,59 @@ const promptText = computed({
     const groups = groupedSelectedTags.value
       .map(g => g.filter(t => !t.disabled).map(formatVal))
       .filter(g => g.length > 0)
+    // 换行输出时行尾也带逗号：拿去给别的工具把换行当空格时，上一行最后一个词才不会和下一行第一个词粘成一个词
     if (lineWrap.value)
-      return groups.map(g => g.join(', ')).join('\n')
+      return `${groups.map(g => g.join(', ')).join(',\n')},`
     return groups.flat().join(', ')
   },
   set(val: string) {
-    // 中文逗号自动转英文逗号
-    const normalized = val.replace(/，/g, ',')
-    // 按顶层逗号切分：括号内的逗号不拆，(a,b:1.1) 会整体留成一个标签
-    const values = splitTopLevel(normalized)
     const allTags = promptData.value.flatMap(c => c.subcategories.flatMap(s => s.tags))
-    const newSelected: SelectedTag[] = dedupeTags(values.map(v => normalizeTagInput(v, allTags)), dedupeKey)
+    const newSelected: SelectedTag[] = dedupeTags(parsePasted(val, allTags), dedupeKey)
     selectedTags.value = newSelected
     // 翻译未匹配的标签
     translateUnknownTags(newSelected)
   },
 })
+
+/**
+ * 一行是不是一句英文句子：6 个以上单词，并且大写开头或句号结尾。
+ * 句子整行留成一个，不按逗号拆 —— 以前句子里有逗号就被拆成几截，每截变成一个不认识的词（漫画工坊 200 格里碎了 29 格）
+ */
+function isSentenceLine(line: string): boolean {
+  const t = line.trim().replace(/^\((.*)\)$/s, '$1').replace(/,\s*$/, '').trim()
+  if (isLoraTag(t) || t.split(/\s+/).length < 6) return false
+  return /^[A-Z]/.test(t) || /\.$/.test(t)
+}
+
+/**
+ * 把粘贴 / 输入的一段文字拆成标签：按行看，句子整行一个；其他行按顶层逗号拆。
+ * 不认识的词记下它那一行里大多数认识的词在哪一层，排的时候跟着走（没有可参考的才进「其他」）
+ */
+function parsePasted(val: string, allTags: PromptTag[]): SelectedTag[] {
+  const out: SelectedTag[] = []
+  for (const rawLine of val.replace(/，/g, ',').split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    if (isSentenceLine(line)) {
+      const v = line.replace(/,\s*$/, '').replace(/^\((.*)\)$/s, '$1').trim()
+      out.push({ label: v, value: v, sentence: true })
+      continue
+    }
+    const tags = splitTopLevel(line).map(v => normalizeTagInput(v, allTags))
+    const count = new Map<string, number>()
+    for (const t of tags) {
+      if (!t.catName) continue
+      const l = layerOf(t)
+      count.set(l, (count.get(l) ?? 0) + 1)
+    }
+    const major = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+    for (const t of tags) {
+      if (!t.catName && major && !isLoraTag(t.value)) t.layerHint = major
+      out.push(t)
+    }
+  }
+  return out
+}
 
 // 翻译未匹配的标签（textarea 输入时调用）
 async function translateUnknownTags(tags: SelectedTag[]) {
@@ -567,6 +622,8 @@ async function translateUnknownTags(tags: SelectedTag[]) {
       return false
     if (!t.label || t.label === t.value)
       return true
+    if (t.sentence)
+      return false
     return splitTopLevel(t.value).length !== splitTopLevel(t.label).length
   }
   const todo = tags.filter(needsLabel)
@@ -578,7 +635,7 @@ async function translateUnknownTags(tags: SelectedTag[]) {
   const jobs: Job[] = []
   const missing: { job: Job, idx: number }[] = []
   for (const t of todo) {
-    const parts = splitTopLevel(t.value)
+    const parts = t.sentence ? [t.value] : splitTopLevel(t.value)
     const labels = parts.map(p => allTags.find(x => x.value.toLowerCase() === p.toLowerCase())?.label ?? null)
     const job: Job = { value: t.value, parts, labels }
     jobs.push(job)
@@ -651,6 +708,20 @@ function findTagCategory(tag: PromptTag): string | undefined {
 // 检查标签是否已选
 // 已选词做成集合：每个词块判断「选没选」从逐个比对变成一次查表
 const selectedKeySet = computed(() => new Set(selectedTags.value.map(t => tagKey(t.value))))
+// 不是标准 Danbooru 标签的词（多是给句子型模型用的短语）：词库里加个小标记，用户才知道标签型模型不一定认。
+// 对照表 public/danbooru-tags.txt（使用 100 次以上的一般标签）；「信息」大类里的质量词、画师不算
+const stdTags = ref<Set<string> | null>(null)
+onMounted(async () => {
+  try {
+    const txt = await (await fetch('/danbooru-tags.txt')).text()
+    stdTags.value = new Set(txt.split(/\r?\n/).map(s => s.trim().toLowerCase()).filter(Boolean))
+  }
+  catch {}
+})
+function isPhrase(tag: PromptTag, catName: string): boolean {
+  return !!stdTags.value && catName !== '信息' && !stdTags.value.has(tag.value.toLowerCase())
+}
+
 // 已选内容的指纹：中间词库每一节用 v-memo 认它，没变就不重渲染（滚动时左边高亮在变，词库不用跟着重画）
 const selectedSig = computed(() => [...selectedKeySet.value].join('|'))
 // 一节里的词拆成「普通 / NSFW」两组（各自保持原来的顺序）；只有一种时就是一组
@@ -717,6 +788,7 @@ const contextMenu = ref<{ show: boolean, x: number, y: number, tag: SelectedTag 
 
 function onBadgeContextMenu(e: MouseEvent, tag: SelectedTag) {
   e.preventDefault()
+  ctxEnDraft.value = tag.zhSrc ? tag.value : ''
   contextMenu.value = { show: true, x: e.clientX, y: e.clientY, tag }
 }
 
@@ -828,7 +900,7 @@ const promptTextZh = computed(() => {
     .map(g => g.filter(t => !t.disabled).map(labelOf))
     .filter(g => g.length > 0)
   if (lineWrap.value)
-    return groups.map(g => g.join(', ')).join('\n')
+    return `${groups.map(g => g.join(', ')).join(',\n')},`
   return groups.flat().join(', ')
 })
 const copiedZh = ref(false)
@@ -909,8 +981,7 @@ async function addCustomTags() {
     // 按顶层逗号切分（括号内的逗号不拆），再逐个规整成标签
     const allTags = promptData.value.flatMap(c => c.subcategories.flatMap(s => s.tags))
     const added: SelectedTag[] = []
-    for (const v of splitTopLevel(input.replace(/，/g, ','))) {
-      const tag = normalizeTagInput(v, allTags)
+    for (const tag of await resolveChinese(parsePasted(input, allTags), allTags)) {
       if (selectedTags.value.some(t => dedupeKey(t) === dedupeKey(tag)))
         continue
       selectedTags.value.push(tag)
@@ -925,6 +996,110 @@ async function addCustomTags() {
     isTranslating.value = false
   }
 }
+
+// 自然语言浮窗（中文 → 英文句子 / 标签）开没开；Esc 关
+const nlOpen = ref(false)
+
+// ===== 用中文加词（漫画工坊 12-19：一个衣服配件的简称被机翻成了不相干的医学名词，一直到出图不对才发现）=====
+// 顺序：用户自己改过的翻译 → 词库的中文名 → 机器翻译。机翻的词标签上同时露出英文、换个颜色，右键能改，改过的记进小词典
+const userDictStore = storedRef<Record<string, string>>('user_dict', {})
+const userDict = userDictStore.data
+/** 在词库中文名里找：整名相同 > 斜杠分开的某一段相同 > 名字里包含它（取最短的那个） */
+function findByZh(zh: string, allTags: PromptTag[]): PromptTag | null {
+  const q = zh.trim()
+  if (q.length < 1) return null
+  const exact = allTags.find(t => t.label === q)
+  if (exact) return exact
+  const part = allTags.find(t => t.label.split(/[/／、()（）·]/).map(s => s.trim()).includes(q))
+  if (part) return part
+  if (q.length < 2) return null
+  const contains = allTags.filter(t => t.label.includes(q)).sort((a, b) => a.label.length - b.label.length)
+  return contains[0] ?? null
+}
+async function resolveChinese(tags: SelectedTag[], allTags: PromptTag[]): Promise<SelectedTag[]> {
+  const out = [...tags]
+  const toMt: number[] = []
+  out.forEach((t, i) => {
+    if (t.sentence || isLoraTag(t.value) || !CJK.test(t.value)) return
+    const zh = t.value
+    const mine = userDict.value[zh]
+    if (mine) { out[i] = { ...t, value: mine, label: zh, zhSrc: zh }; return }
+    const hit = findByZh(zh, allTags)
+    if (hit) { out[i] = { ...hit, catName: findTagCategory(hit), weight: t.weight }; return }
+    toMt.push(i)
+  })
+  if (toMt.length) {
+    try {
+      const r = await translateBlocks(toMt.map(i => out[i].value), 'en')
+      toMt.forEach((i, k) => {
+        const en = (r.texts[k] ?? '').trim().replace(/[.。]$/, '').toLowerCase()
+        if (en && !CJK.test(en)) out[i] = { ...out[i], value: en, label: out[i].value, zhSrc: out[i].value }
+      })
+    }
+    catch (e) {
+      console.warn('中文词机翻失败，先原样留着:', e)
+    }
+  }
+  return out
+}
+// 右键「改英文」：改这一个词，并记进小词典，下次输入同一个中文直接用
+const ctxEnDraft = ref('')
+function ctxSaveEn() {
+  const tag = ctxTag.value
+  const en = ctxEnDraft.value.trim()
+  if (!tag || !en || !tag.zhSrc) return
+  const idx = selectedTags.value.findIndex(t => t.value === tag.value)
+  if (idx >= 0) selectedTags.value[idx] = { ...selectedTags.value[idx], value: en }
+  userDict.value = { ...userDict.value, [tag.zhSrc]: en }
+  closeContextMenu()
+}
+
+// ===== 两个人以上：把另一个人写成一句话（漫画工坊 12-19 实测）=====
+// 全写成标签时 14 张里只有 5 张长相衣服没串；主角留标签、另一个人写成句子、动作句主语用「位置 + 名词」，22 张里 22 张没串
+const MULTI_VALUES = new Set(['couple', '1girl multiple boys', 'twins', 'surrounded by men'])
+const multiPeople = computed(() => {
+  let singles = 0
+  for (const t of selectedTags.value) {
+    if (t.disabled) continue
+    if (t.mods?.count || MULTI_VALUES.has(t.value)) return true
+    if (t.value === '1girl' || t.value === '1boy' || t.value === '1other') singles++
+  }
+  return singles >= 2
+})
+// 「另一个人 / 主角」现在是翻译浮窗里的预设（12-20 用户：并进翻译控件，默认自然写，点了才多出位置和称呼）。
+// ===== 提醒：只提示，不拦（漫画工坊 12-19）=====
+interface PromptWarn { key: string, text: string, person?: boolean }
+const OUTFIT_SUBS = ['上衣', '连衣裙', '下装', '泳衣', '传统服饰', '制服/装扮', '奇幻/铠甲', '紧身/情趣/居家']
+function escapeRe(s: string) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
+const promptWarnings = computed<PromptWarn[]>(() => {
+  const on = selectedTags.value.filter(x => !x.disabled)
+  const tags = on.filter(x => !x.sentence && !isLoraTag(x.value))
+  const sents = on.filter(x => x.sentence)
+  const out: PromptWarn[] = []
+  const inSub = (name: string) => tags.filter(x => SUB_OF_VALUE.get(x.value) === name)
+  const names = (xs: SelectedTag[]) => xs.map(modifiedLabel).join('、')
+  if (multiPeople.value) {
+    for (const [sub, what] of [['发色', 'hair'], ['眼睛颜色', 'eyes']] as const) {
+      const xs = inSub(sub)
+      if (xs.length >= 2) out.push({ key: what, text: t(`prompt.warnMix.${what}`, { list: names(xs) }), person: true })
+    }
+    const outfit = OUTFIT_SUBS.map(inSub).find(xs => xs.length >= 2)
+    if (outfit) out.push({ key: 'cloth', text: t('prompt.warnMix.cloth', { list: names(outfit) }), person: true })
+  }
+  const frames = inSub('取景范围')
+  if (frames.length >= 2) out.push({ key: 'frame', text: t('prompt.warnFrame', { list: names(frames) }) })
+  const dup = tags.filter((x) => {
+    const val = modifiedValue(x).toLowerCase()
+    if (val.length < 3) return false
+    const re = new RegExp(`\\b${escapeRe(val)}\\b`, 'i')
+    return sents.some(s => re.test(s.value))
+  })
+  if (dup.length) out.push({ key: 'dup', text: t('prompt.warnDup', { list: names(dup) }) })
+  // 词库里的 no bra / no humans 这类是标准标签、意思是「没穿 / 没有人」，不算；只看库外词和句子
+  const neg = [...tags.filter(x => !x.catName && /^(no|without)\s/i.test(x.value)), ...sents.filter(s => /\b(no|without)\b/i.test(s.value))]
+  if (neg.length) out.push({ key: 'neg', text: t('prompt.warnNeg') })
+  return out
+})
 
 // ===== 分层 + 配色（2026-10-11）=====
 // 右边已选标签按「层」从上到下排，层与层之间一条虚线；左边词库、大纲用同一套颜色。
@@ -966,7 +1141,7 @@ function subLayer(catName: string, subName: string | undefined): Layer {
 function layerOf(tag: SelectedTag): Layer {
   if (isLoraTag(tag.value)) return 'lora'
   if (tag.sentence) return 'sentence'
-  if (!tag.catName) return 'other'
+  if (!tag.catName) return (tag.layerHint && LAYER_ORDER.has(tag.layerHint) ? tag.layerHint : 'other') as Layer
   return subLayer(tag.catName, SUB_OF_VALUE.get(tag.value))
 }
 
@@ -1012,19 +1187,21 @@ const groupedSelectedTags = computed(() => {
 
 // 右栏模式：标签 / Anima
 // 自然语言浮窗（中文 → 英文句子 / 标签）开没开；Esc 关
-const nlOpen = ref(false)
 useEventListener(window, 'keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && nlOpen.value) nlOpen.value = false })
 const allLibraryTags = computed(() => promptData.value.flatMap(c => c.subcategories.flatMap(s => s.tags)))
 // 发给 Anima 打磨的已选词：跟输出框一致（套好修饰和权重、跳过停用的）
 // 右栏底部浮空底板的实际高度：已选标签滚动区按它留出底部空白
 const rpBottomEl = ref<HTMLElement>()
 const { height: rpBottomH } = useElementSize(rpBottomEl, undefined, { box: 'border-box' })
+// 翻译浮窗开着时，右栏底板和它一样高（上沿齐平），多出来的高度给提示词框
+const nlWinEl = ref<HTMLElement>()
+const { height: nlWinH } = useElementSize(nlWinEl, undefined, { box: 'border-box' })
 // Anima 页「嵌入标签」：句子作为一个普通标签进已选列表，能停用、能删；再点一次就拿掉
 const embeddedSentences = computed(() => selectedTags.value.filter(t => t.sentence).map(t => t.value))
 function toggleSentence({ en, zh }: { en: string, zh: string }) {
   const i = selectedTags.value.findIndex(t => t.sentence && t.value === en)
-  if (i >= 0) selectedTags.value.splice(i, 1)
-  else selectedTags.value.push({ label: zh || en, value: en, sentence: true })
+  if (i >= 0) { selectedTags.value.splice(i, 1); return }
+  selectedTags.value.push({ label: zh || en, value: en, sentence: true })
 }
 const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled).map(formatVal))
 </script>
@@ -1063,7 +1240,7 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
 
     <!-- ═══════ 中：词库 + 底部搜索栏 ═══════ -->
     <div class="flex-1 min-w-0 flex flex-col relative">
-      <div ref="scrollContainer" class="fade-y fade-y-tall flex-1 min-h-0 content-scroll pb-16" @scroll="onContentScroll">
+      <div ref="scrollContainer" class="fade-y fade-y-tall flex-1 min-h-0 content-scroll pt-[76px]" @scroll="onContentScroll">
         <div class="content-body">
           <template v-for="(cat, catIdx) in promptData" :key="cat.name">
             <template v-if="getFilteredSubs(cat).length > 0">
@@ -1073,7 +1250,7 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
               </div>
 
               <section v-for="(sub, subIdx) in getFilteredSubs(cat)" :id="sectionId(catIdx, subIdx)" :key="sub.name"
-                v-memo="[sub, selectedSig, showZh, showEn, hitSig]"
+                v-memo="[sub, selectedSig, showZh, showEn, hitSig, !!stdTags]"
                 :data-anchor="sectionId(catIdx, subIdx)" class="tag-section">
                 <div class="section-head">
                   <h3 class="section-title">{{ sub.name }}</h3>
@@ -1099,6 +1276,7 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
                     <!-- 词库里中文在前、英文在后（右边已选标签才是英文在前） -->
                     <span v-if="showZh" class="chip-main">{{ tag.label }}</span>
                     <span v-if="showEn" :class="showZh ? 'chip-sub' : 'chip-main'">{{ tag.value }}</span>
+                    <span v-if="isPhrase(tag, cat.name)" class="chip-phrase" :title="t('prompt.phraseHint')">≈</span>
                   </button>
                   </template>
                 </div>
@@ -1108,9 +1286,8 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
         </div>
       </div>
 
-      <!-- 浮空搜索条：圆角小横条浮在词库底部，不贴底；搜索 + 命中数 + NSFW 三档 -->
-      <!-- 高度、圆角和右栏底部按钮一样（h-10 / rounded-md）；离底 8px，和右栏那块浮空底板的下沿齐平 -->
-      <div class="search-pill absolute left-1/2 -translate-x-1/2 bottom-2 w-[min(560px,calc(100%-32px))] h-10
+      <!-- 浮空搜索条：圆角横条浮在词库顶部（12-20 从底部挪上来、加高）；搜索 + 命中数 + NSFW 三档 -->
+      <div class="search-pill absolute left-1/2 -translate-x-1/2 top-[19px] w-[min(560px,calc(100%-32px))] h-12
                   flex items-center gap-2 pl-3.5 pr-1 rounded-md border">
         <span class="icon-[lucide--search] w-4 h-4 shrink-0 text-muted-foreground" />
         <input ref="searchInput" v-model="searchQuery" :placeholder="t('prompt.searchPlaceholder')"
@@ -1138,17 +1315,22 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
     </div>
 
     <!-- ═══════ 右：已选标签 + 输出（2026-10-11 去掉了顶部「标签 / Anima」页签，自然语言改成底部按钮打开的浮窗） ═══════ -->
-    <div class="w-[44%] min-w-[380px] max-w-[720px] shrink-0 flex flex-col">
+    <div class="w-[44%] min-w-[380px] max-w-[720px] shrink-0 flex flex-col relative">
       <!-- 顶上空出顶栏那么高：同时是窗口拖拽带，右边的红黄绿也不会压到第一行标签 -->
       <div class="h-[var(--bar-h)] shrink-0 flat:h-[var(--flat-bar-h)]" />
+      <!--
+        自然语言浮窗：浮在右栏左边、和右栏一样高的圆角面板，压在词库上面。
+        12-20 用户要的：以前盖住右栏，写完翻译要关掉才看得到已选标签，来回切很烦
+      -->
+      <!-- 高度跟内容走、写的时候才往上长；底边和右栏底板齐平 -->
+      <div v-if="nlOpen" ref="nlWinEl" class="nl-window absolute right-full mr-2 bottom-2 min-h-[240px] max-h-[calc(100%-80px)]
+                  w-[min(520px,42vw)] z-30 rounded-2xl border overflow-hidden flex flex-col">
+        <AnimaPanel :library="allLibraryTags" :picked-tags="pickedForAnima" :embedded="embeddedSentences"
+          @toggle-sentence="toggleSentence" @close="nlOpen = false" />
+      </div>
 
       <!-- 不能 overflow-hidden：右下角那块浮空底板的影子会被切掉（浅色主题下很明显） -->
       <div class="flex-1 min-h-0 relative">
-        <!-- 自然语言浮窗：盖住已选标签和输出框，只把最下面那排按钮露出来 -->
-        <div v-if="nlOpen" class="nl-window absolute left-2 right-2 bottom-[64px] max-h-[calc(100%-72px)] z-20 rounded-xl border overflow-hidden flex flex-col">
-          <AnimaPanel :library="allLibraryTags" :picked-tags="pickedForAnima" :embedded="embeddedSentences"
-            @toggle-sentence="toggleSentence" @close="nlOpen = false" />
-        </div>
         <!-- 已选标签（大徽章，点一下停用/启用，右键更多）：铺满整栏，底部让出浮空底板的高度，滚到底时能从底板后面露出来 -->
         <div class="rp-tags-scroll fade-y absolute inset-0 overflow-y-auto" :style="{ paddingBottom: `${rpBottomH + 12}px` }">
           <div v-if="selectedTags.length === 0" class="rp-empty">
@@ -1156,11 +1338,20 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
             <span>{{ t('prompt.emptyTitle') }}</span>
             <span class="rp-empty-sub">{{ t('prompt.emptySub') }}</span>
           </div>
-          <div v-else class="rp-tags-grid">
+          <div v-if="selectedTags.length && promptWarnings.length" class="rp-helper">
+            <!-- 几条提醒收进一个小框，一行一条，不抢已选标签的位置 -->
+            <div v-if="promptWarnings.length" class="rp-warn">
+              <span class="icon-[lucide--triangle-alert] size-3.5 shrink-0 mt-[2px]" />
+              <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+                <span v-for="w in promptWarnings" :key="w.key">{{ w.text }}</span>
+              </div>
+            </div>
+          </div>
+          <div v-if="selectedTags.length" class="rp-tags-grid">
             <template v-for="(group, gIdx) in groupedSelectedTags" :key="gIdx">
               <div v-if="gIdx > 0" class="rp-group-break" />
               <Badge v-for="tag in group" :key="tag.value" variant="outline" class="rp-badge cursor-pointer"
-                :class="['ly', `ly-${layerOf(tag)}`, { 'rp-badge-disabled': tag.disabled, 'rp-badge-nsfw': tag.nsfw }]"
+                :class="['ly', `ly-${layerOf(tag)}`, { 'rp-badge-disabled': tag.disabled, 'rp-badge-nsfw': tag.nsfw, 'rp-badge-mt': tag.zhSrc }]"
                 @click="toggleBadgeDisabled(tag)"
                 @contextmenu="onBadgeContextMenu($event, tag)"
                 @mouseenter="hoveredTagValue = tag.value"
@@ -1168,7 +1359,7 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
                 <span v-if="isModifiable(tag)" class="rp-badge-mark" />
                 <!-- 只看中文时英文里的 (词:1.40) 看不到了，权重改用右上角小角标显示 -->
                 <span v-if="tag.weight && !showEn" class="rp-badge-weight">×{{ +tag.weight.toFixed(2) }}</span>
-                <span v-if="showEn || isLoraTag(tag.value)" class="rp-badge-value">{{ formatVal(tag) }}</span>
+                <span v-if="showEn || isLoraTag(tag.value) || tag.zhSrc" class="rp-badge-value">{{ formatVal(tag) }}</span>
                 <span v-if="showZh && !isLoraTag(tag.value)" class="rp-badge-label" :class="{ 'rp-badge-translated': isTranslatedTag(tag), 'rp-badge-label-solo': !showEn }">{{ modifiedLabel(tag) }}</span>
               </Badge>
             </template>
@@ -1177,7 +1368,7 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
 
         <!-- 底部：输出框 + 自定义输入 + 操作 -->
         <!-- 底部输出区：半透明磨砂底板浮在已选标签上面（和笔记页顶部标题栏一个做法） -->
-        <div ref="rpBottomEl" class="rp-bottom absolute left-2 right-2 bottom-2 z-10
+        <div ref="rpBottomEl" :style="nlOpen && nlWinH ? { minHeight: `${nlWinH}px` } : undefined" class="rp-bottom absolute left-2 right-2 bottom-2 z-10
                   rounded-xl border border-border/40 bg-card/80 backdrop-blur-3xl shadow-[0_6px_24px_rgb(0_0_0/0.18)]">
           <div class="rp-output">
             <Textarea :model-value="promptText" class="rp-textarea" :placeholder="t('prompt.outputPlaceholder')"
@@ -1291,6 +1482,25 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
           <span class="icon-[lucide--copy] size-3.5" />
           {{ t('prompt.copyChinese') }}
         </button>
+        <template v-if="ctxTag && !ctxTag.sentence && !isLoraTag(ctxTag.value)">
+          <div class="ctx-sep" />
+          <div class="ctx-mod-row">
+            <span class="ctx-mod-title">{{ t('prompt.weight') }}</span>
+            <div class="ctx-mod-chips">
+              <button v-for="w in WEIGHT_PRESETS" :key="w" class="ctx-mod-chip"
+                :class="{ 'ctx-mod-on': Math.abs((ctxTag?.weight ?? 1) - w) < 1e-9 }"
+                @click="setWeight(ctxTag!.value, w); closeContextMenu()">{{ w }}</button>
+            </div>
+          </div>
+        </template>
+        <template v-if="ctxTag?.zhSrc">
+          <div class="ctx-sep" />
+          <div class="ctx-mod-row items-center">
+            <span class="ctx-mod-title">{{ t('prompt.fixEn') }}</span>
+            <input v-model="ctxEnDraft" class="ctx-en-input" spellcheck="false" @keydown.enter.prevent="ctxSaveEn">
+            <button class="ctx-mod-chip" @click="ctxSaveEn">{{ t('prompt.fixEnSave') }}</button>
+          </div>
+        </template>
         <template v-if="ctxTag && isModifiable(ctxTag)">
           <div class="ctx-sep" />
           <div v-for="g in modGroupsFor(ctxTag)" :key="g" class="ctx-mod-row">
@@ -1413,9 +1623,9 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
   --fade: 18px;
   mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade), #000 calc(100% - var(--fade)), transparent 100%);
 }
-/* 中栏底部浮着搜索条，尾巴淡得长一点，内容是在搜索条后面慢慢消失的 */
+/* 中栏顶部浮着搜索条，顶上淡得长一点，内容是在搜索条后面慢慢消失的 */
 .fade-y-tall {
-  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade), #000 calc(100% - 72px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 64px, #000 calc(100% - var(--fade)), transparent 100%);
 }
 .pill-btn {
   display: inline-flex;
@@ -1880,6 +2090,13 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
   font-weight: 500;
 }
 
+/* 非标准标签的小标记 */
+.chip-phrase {
+  font-size: 11px;
+  line-height: 1;
+  margin-left: -2px;
+  opacity: 0.45;
+}
 .chip-sub {
   font-size: 12px;
   opacity: 0.4;
@@ -1911,6 +2128,42 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
   font-size: 11.5px;
   opacity: 0.1;
 }
+
+/* 已选标签上面的提醒条和「另一个人」面板 */
+.rp-helper {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px 0;
+}
+.rp-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  padding: 5px 8px;
+  border-radius: 8px;
+  color: hsl(32 85% 36%);
+  background: hsl(40 95% 50% / 0.1);
+  border: 1px solid hsl(40 90% 50% / 0.3);
+}
+.dark .rp-warn { color: hsl(42 90% 66%); }
+/* 中文加进来走了机翻的词：英文也露出来，换成琥珀色，和词库里的词分开 */
+.rp-badge.ly.rp-badge-mt { --c: hsl(35 85% 42%); border-style: dashed !important; }
+.dark .rp-badge.ly.rp-badge-mt { --c: hsl(38 90% 64%); }
+.ctx-en-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--foreground);
+  outline: none;
+}
+.ctx-en-input:focus { border-color: var(--ring); }
 
 .rp-tags-grid {
   display: flex;
@@ -1982,14 +2235,20 @@ const pickedForAnima = computed(() => selectedTags.value.filter(t => !t.disabled
 /* ===== 底部区域 ===== */
 .rp-bottom {
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
 }
 .rp-bottom .rp-actions { padding-bottom: 8px; }
 
 .rp-output {
   padding: 10px 14px 6px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 
 .rp-textarea {
+  flex: 1;
   min-height: 128px;
   font-size: 12px;
   font-family: "SF Mono", "Cascadia Code", "Fira Code", monospace;

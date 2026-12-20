@@ -11,8 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { storedRef } from '@/lib/prompt/storedRef'
 import type { PromptTag } from '@/lib/prompt/promptData'
 import { pickAiEngine, polishForAnima } from '@/lib/prompt/anima'
-import { engineLabel, translateChain } from '@/lib/translateChain'
-import InfoTip from '@/components/InfoTip.vue'
+import { translateChain } from '@/lib/translateChain'
 
 const props = defineProps<{
   library: PromptTag[]
@@ -23,10 +22,8 @@ const props = defineProps<{
 }>()
 // 嵌入 / 取消嵌入：句子会作为一个普通标签进「标签」页（能停用、能删），Prompt.vue 负责增删
 const emit = defineEmits<{ toggleSentence: [{ en: string, zh: string }], close: [] }>()
-// 三个页签：默认是优化翻译（用户最常用），其次默认翻译，最后拆成标签
+// 只留「优化翻译」一种结果（12-20 用户去掉了页签）；其余分支先不删，以后要加回页签方便
 type Tab = 'text' | 'literal' | 'tags'
-const TABS: Tab[] = ['text', 'literal', 'tags']
-const TAB_LABEL: Record<Tab, string> = { text: 'prompt.animaText', literal: 'prompt.animaLiteral', tags: 'prompt.animaTags' }
 const tab = ref<Tab>('text')
 // 当前页签对应的那段文字（底部「复制」复制它）
 const currentText = computed(() => {
@@ -46,16 +43,18 @@ function toggleEmbed(which: 'literal' | 'text') {
   if (!en.trim()) return
   const adding = !isEmbedded(which)
   emit('toggleSentence', { en: en.trim(), zh: ((which === 'literal' ? r.literalZh : r.zh) ?? '').trim() })
-  // 嵌入后直接回到标签页（关掉这个浮窗）
-  if (adding) emit('close')
+  // 嵌入后浮窗留着、清空输入和结果、写法回到「自然写」，方便接着写下一句（12-20 用户要的；写法由 Prompt.vue 复位）
+  if (adding) {
+    input.value = ''
+    result.value = null
+    error.value = ''
+    ;(inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus?.()
+  }
 }
 const isEmbedded = (which: 'literal' | 'text') => {
   const en = ((which === 'literal' ? result.value?.literal : result.value?.text) ?? '').trim()
   return !!en && props.embedded.includes(en)
 }
-// 长期提醒：用户自己写的规则（比如「手握 = 攥紧，不是拿着」），每次打磨都会带上，优先级最高
-const reminders = storedRef('anima_reminders', '').data
-const showReminders = ref(false)
 const result = storedRef<{ tags: string, tagZh?: Record<string, string>, literal?: string, literalZh?: string, text: string, zh: string, engine?: string, mode?: 'ai' | 'plain' } | null>('anima_result', null).data
 
 // 有没有配 AI 引擎：没配的话按钮叫「翻译」，只做直译（通用软件，不假设用户有大模型）
@@ -73,11 +72,11 @@ function onEnter(e: KeyboardEvent) {
 }
 
 async function run() {
-  if (!input.value.trim() || busy.value) return
+  if (!!!input.value.trim() || busy.value) return
   busy.value = true
   error.value = ''
   try {
-    const r = await polishForAnima(input.value, props.library, [], reminders.value)
+    const r = await polishForAnima(input.value, props.library)
     result.value = { tags: r.tags, tagZh: r.tagZh, literal: r.literal, text: r.text, zh: '', literalZh: '', engine: r.engine, mode: r.mode }
     hasAi.value = r.mode === 'ai'
     // 中文回译单独翻：让大模型在同一个回答里顺手翻，它老把标签也一起翻进去（10-11 用户截图），
@@ -119,12 +118,6 @@ const tagList = computed(() => (result.value?.tags ?? '').split(',').map(s => s.
   const k = en.toLowerCase()
   return { en, zh: libLabel.value.get(k) ?? result.value?.tagZh?.[k] ?? '', unknown: unknownTags.value.includes(en) }
 }))
-const copied = ref<'' | 'lit' | 'opt' | 'tags'>('')
-async function copyText(text: string, which: 'lit' | 'opt' | 'tags') {
-  await navigator.clipboard.writeText(text)
-  copied.value = which
-  setTimeout(() => { copied.value = '' }, 1500)
-}
 // 打开浮窗时光标直接在输入框里
 const inputEl = ref<{ $el?: HTMLElement } | null>(null)
 onMounted(() => { (inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus?.() })
@@ -136,28 +129,21 @@ onMounted(() => { (inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus
     上：三个页签（优化翻译 / 默认翻译 / 拆成标签），结果只读；中：结果；下：输入中文。
     点「嵌入标签」把这句作为一个标签放进已选，窗口自动关掉回到标签页。
   -->
-  <!-- 高度跟内容走：结果多少就往上顶多少，不再整块占满（外层限制了最高高度，超出才滚动） -->
+  <!-- 高度跟内容走：结果多少就往上长多少，外层限了最高高度，超出才滚动 -->
   <div class="flex flex-col max-h-full min-h-0">
-    <div class="shrink-0 flex items-center gap-1 px-3 pt-3 pb-2">
-      <button v-for="tb in TABS" :key="tb" class="nl-tab" :class="{ 'nl-tab-on': tab === tb }" @click="tab = tb">
-        {{ t(TAB_LABEL[tb]) }}
-      </button>
-      <span class="flex-1" />
-      <button class="nl-close" :title="t('prompt.nlClose')" @click="emit('close')">
-        <span class="icon-[lucide--x] size-4" />
-      </button>
-    </div>
-
-    <!-- 结果（只读） -->
-    <div class="min-h-0 overflow-y-auto px-4 pb-3 flex flex-col gap-3">
+    <!-- 结果（只读）；没有关闭按钮，Esc 或再点一次魔杖收起 -->
+    <div class="min-h-0 overflow-y-auto px-3 pt-3 flex flex-col gap-3">
       <div v-if="error" class="text-[12px] text-destructive whitespace-pre-wrap">{{ error }}</div>
       <template v-if="result">
         <template v-if="tab === 'text' || tab === 'literal'">
           <template v-if="(tab === 'text' ? result.text : result.literal)">
             <p class="nl-out">{{ tab === 'text' ? result.text : result.literal }}</p>
-            <p v-if="tab === 'text' ? result.zh : result.literalZh" class="nl-zh">
-              {{ tab === 'text' ? result.zh : result.literalZh }}
-            </p>
+            <!-- 中文回译晚一步到：用高度 0→自动 的过渡展开，卡片不会一下子跳高 -->
+            <div class="zh-reveal" :class="{ 'zh-reveal-on': !!(tab === 'text' ? result.zh : result.literalZh) }">
+              <div class="min-h-0 overflow-hidden">
+                <p class="nl-zh">{{ tab === 'text' ? result.zh : result.literalZh }}</p>
+              </div>
+            </div>
           </template>
           <p v-else class="text-[13px] text-muted-foreground/60">{{ t('prompt.nlNoSentence') }}</p>
         </template>
@@ -172,10 +158,6 @@ onMounted(() => { (inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus
             {{ t('prompt.animaUnknown') }}{{ unknownTags.join(', ') }}
           </div>
         </template>
-        <div v-if="result.engine" class="flex items-center gap-1 text-[11.5px] text-muted-foreground/70">
-          <span>{{ result.mode === 'plain' ? t('prompt.animaPlainBy', { e: engineLabel(result.engine) }) : t('prompt.animaBy', { e: engineLabel(result.engine) }) }}</span>
-          <InfoTip v-if="result.mode === 'plain'" :text="t('prompt.animaPlainTip')" />
-        </div>
       </template>
       <div v-else-if="!busy" class="flex flex-col items-center justify-center gap-2 text-[13px] text-muted-foreground/50 py-6">
         <span class="icon-[lucide--languages] size-10 opacity-30" />
@@ -188,29 +170,18 @@ onMounted(() => { (inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus
 
     <!-- 输入（在底部） -->
     <div class="shrink-0 px-3 pb-3 pt-2 flex flex-col gap-2">
-      <Textarea v-if="showReminders" v-model="reminders" class="anima-reminders" :placeholder="t('prompt.animaRemindersPlaceholder')" />
       <Textarea ref="inputEl" v-model="input" class="anima-input" :placeholder="t('prompt.animaPlaceholder')"
         @keydown.enter="onEnter" />
       <div class="flex items-center gap-2 flex-wrap">
-        <template v-if="result && currentText">
-          <Button variant="outline" size="sm" @click="copyText(currentText, tab === 'tags' ? 'tags' : tab === 'text' ? 'opt' : 'lit')">
-            <span class="size-3.5" :class="copied ? 'icon-[lucide--check]' : 'icon-[lucide--copy]'" />
-            {{ copied ? t('prompt.copied') : t('prompt.copy') }}
-          </Button>
-          <Button v-if="tab !== 'tags'" variant="outline" size="sm" :class="{ 'embed-on': isEmbedded(tab) }" @click="toggleEmbed(tab)">
-            <span class="size-3.5" :class="isEmbedded(tab) ? 'icon-[lucide--check]' : 'icon-[lucide--brackets]'" />
-            {{ isEmbedded(tab) ? t('prompt.animaEmbedOn') : t('prompt.animaEmbed') }}
-          </Button>
-        </template>
-        <span class="flex-1" />
-        <button class="text-[12px] text-muted-foreground hover:text-foreground flex items-center gap-1"
-          :class="{ 'text-foreground': showReminders || reminders.trim() }" @click="showReminders = !showReminders">
-          <span class="icon-[lucide--sticky-note] size-3.5" />
-          {{ t('prompt.animaReminders') }}<template v-if="reminders.trim() && !showReminders"> ·</template>
-        </button>
-        <Button size="sm" :disabled="busy || !input.trim()" @click="run">
+        <!-- 12-20：翻译在左、嵌入在右 -->
+        <Button size="lg" class="px-4!" :disabled="busy || !input.trim()" @click="run">
           <span class="size-3.5" :class="busy ? 'icon-[lucide--loader-circle] animate-spin' : 'icon-[lucide--sparkles]'" />
           {{ busy ? t('prompt.animaBusy') : hasAi ? t('prompt.animaRun') : t('prompt.animaTranslate') }}
+        </Button>
+        <span class="flex-1" />
+        <Button v-if="result && currentText && tab !== 'tags'" variant="outline" size="lg" class="embed-btn px-4!" :class="{ 'embed-on': isEmbedded(tab) }" @click="toggleEmbed(tab)">
+          <span class="size-4" :class="isEmbedded(tab) ? 'icon-[lucide--check]' : 'icon-[lucide--import]'" />
+          {{ isEmbedded(tab) ? t('prompt.animaEmbedOn') : t('prompt.animaEmbed') }}
         </Button>
       </div>
     </div>
@@ -220,9 +191,9 @@ onMounted(() => { (inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus
 <style scoped>
 .anima-input {
   min-height: 96px;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.6;
-  resize: vertical;
+  resize: none;
 }
 .anima-reminders {
   min-height: 72px;
@@ -259,17 +230,25 @@ onMounted(() => { (inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus
 .nl-close:hover { color: var(--foreground); background: color-mix(in oklab, var(--foreground) 8%, transparent); }
 /* 中文回译：加粗、换成暖金色，和上面的英文一眼分开 */
 .nl-zh {
-  font-size: 14px;
+  font-size: 16px;
+  padding: 8px 12px;
+  border: 1px dashed hsl(40 80% 50% / 0.4);
+  border-radius: 10px;
+  background: hsl(40 90% 55% / 0.07);
   line-height: 1.7;
   font-weight: 600;
   color: hsl(38 75% 40%);
 }
 .dark .nl-zh { color: hsl(42 85% 68%); }
 .nl-out {
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.7;
   font-family: "SF Mono", "Cascadia Code", "Fira Code", monospace;
   user-select: text;
+  padding: 8px 12px;
+  border: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
 .anima-block {
   display: flex;
@@ -307,6 +286,13 @@ onMounted(() => { (inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus
   color: var(--muted-foreground);
 }
 .copy-mini:hover { color: var(--foreground); }
+.embed-btn {
+  border-color: hsl(205 80% 55% / 0.45) !important;
+  background: hsl(205 80% 55% / 0.12) !important;
+  color: hsl(205 75% 45%) !important;
+}
+.dark .embed-btn { color: hsl(205 85% 68%) !important; }
+.embed-btn:hover { background: hsl(205 80% 55% / 0.2) !important; }
 .embed-on {
   border-color: hsl(168 58% 39% / 0.5) !important;
   background: hsl(168 58% 39% / 0.12) !important;
@@ -352,4 +338,43 @@ onMounted(() => { (inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus
   background: hsl(142 60% 45% / 0.08) !important;
 }
 .dark .rp-btn-copied { color: hsl(142 65% 60%) !important; }
+.preset-chip {
+  position: relative;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: color-mix(in oklab, var(--foreground) 75%, transparent);
+  cursor: pointer;
+}
+.preset-chip:hover { background: var(--accent); }
+.preset-on {
+  background: hsl(168 58% 39% / 0.15);
+  border-color: hsl(168 58% 45% / 0.6);
+  color: hsl(168 58% 40%);
+}
+.dark .preset-on { color: hsl(168 55% 62%); }
+/* 已选里有两个人以上时，「另一个人」右上角一个小点提示可以用 */
+.preset-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: hsl(40 95% 55%);
+}
+.zh-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-top: -12px;
+  transform: translateY(-4px);
+  transition: grid-template-rows .32s cubic-bezier(.2, .8, .2, 1), opacity .32s ease, margin-top .32s cubic-bezier(.2, .8, .2, 1), transform .32s ease;
+}
+.zh-reveal-on {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: 0;
+  transform: none;
+}
 </style>
