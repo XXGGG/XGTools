@@ -1001,6 +1001,7 @@ export const zh = {
     animaWithPicked: '带上已选的 {n} 个标签',
     animaRun: '翻译',
     animaBusy: '翻译中…',
+    animaStop: '中止',
     animaTags: '拆成标签',
     animaText: '优化翻译',
     animaZh: '中文回译（核对有没有被改意思）',

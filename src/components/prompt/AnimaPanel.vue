@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { storedRef } from '@/lib/prompt/storedRef'
 import type { PromptTag } from '@/lib/prompt/promptData'
-import { pickAiEngine, polishForAnima } from '@/lib/prompt/anima'
 import { translateChain } from '@/lib/translateChain'
 
 const props = defineProps<{
@@ -43,13 +42,16 @@ function toggleEmbed(which: 'literal' | 'text') {
   if (!en.trim()) return
   const adding = !isEmbedded(which)
   emit('toggleSentence', { en: en.trim(), zh: ((which === 'literal' ? r.literalZh : r.zh) ?? '').trim() })
-  // 嵌入后浮窗留着、清空输入和结果、写法回到「自然写」，方便接着写下一句（12-20 用户要的；写法由 Prompt.vue 复位）
-  if (adding) {
-    input.value = ''
-    result.value = null
-    error.value = ''
-    ;(inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus?.()
-  }
+  // 嵌入后浮窗留着，输入和结果也留着（12-21 用户：不自动清空，要清就点「清空」）
+  if (adding) (inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus?.()
+}
+function clearAll() {
+  stop()
+  input.value = ''
+  result.value = null
+  error.value = ''
+  translatedFrom.value = ''
+  ;(inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus?.()
 }
 const isEmbedded = (which: 'literal' | 'text') => {
   const en = ((which === 'literal' ? result.value?.literal : result.value?.text) ?? '').trim()
@@ -58,40 +60,71 @@ const isEmbedded = (which: 'literal' | 'text') => {
 const result = storedRef<{ tags: string, tagZh?: Record<string, string>, literal?: string, literalZh?: string, text: string, zh: string, engine?: string, mode?: 'ai' | 'plain' } | null>('anima_result', null).data
 
 // 有没有配 AI 引擎：没配的话按钮叫「翻译」，只做直译（通用软件，不假设用户有大模型）
-const hasAi = ref(true)
-onMounted(async () => { hasAi.value = !!(await pickAiEngine().catch(() => null)) })
 
 const busy = ref(false)
 const error = ref('')
 
 /** 回车直接翻译，Shift+回车换行；中文输入法还在选字时的回车不算 */
+// 回车：输入翻过了、没改过 → 嵌入；否则 → 翻译。翻译中回车不做事（要停点「中止」）
 function onEnter(e: KeyboardEvent) {
   if (e.shiftKey || e.isComposing) return
   e.preventDefault()
-  run()
+  if (busy.value) return
+  const fresh = !!result.value?.text && translatedFrom.value === input.value.trim()
+  if (fresh) { if (!isEmbedded('text')) toggleEmbed('text') }
+  else run()
+}
+// 中止：翻译引擎的请求收不回来，就让这一次的结果作废（runId 对不上就丢掉）
+let runId = 0
+function stop() {
+  runId++
+  busy.value = false
 }
 
+// 12-21：翻译前先查词库。俚语、专有词（骆驼趾 = cameltoe）通用翻译不认识，会直译成「骆驼的脚趾」。
+// 描述里出现的词库中文名（和自己记过的词）先换成标准英文，再整句交给翻译引擎。
+// 词库只取 3 个字以上的中文名：「女孩」「手」这种常用词换成 1girl / hands 反而会把句子翻怪
+const userDict = storedRef<Record<string, string>>('user_dict', {}).data
+const termMap = computed(() => {
+  const m = new Map<string, string>()
+  for (const t of props.library) {
+    const zh = t.label.trim()
+    if (zh.length >= 3 && /^[\u4e00-\u9fff]+$/.test(zh) && !m.has(zh)) m.set(zh, t.value)
+  }
+  for (const [zh, en] of Object.entries(userDict.value)) if (zh.trim()) m.set(zh.trim(), en)
+  return [...m].sort((a, b) => b[0].length - a[0].length)
+})
+function withLibraryTerms(text: string): string {
+  let out = text
+  for (const [zh, en] of termMap.value) if (out.includes(zh)) out = out.split(zh).join(` ${en} `)
+  return out.replace(/\s{2,}/g, ' ').trim()
+}
+
+const translatedFrom = ref('')
 async function run() {
-  if (!!!input.value.trim() || busy.value) return
+  if (!input.value.trim() || busy.value) return
+  const id = ++runId
   busy.value = true
   error.value = ''
   try {
-    const r = await polishForAnima(input.value, props.library)
-    result.value = { tags: r.tags, tagZh: r.tagZh, literal: r.literal, text: r.text, zh: '', literalZh: '', engine: r.engine, mode: r.mode }
-    hasAi.value = r.mode === 'ai'
-    // 中文回译单独翻：让大模型在同一个回答里顺手翻，它老把标签也一起翻进去（10-11 用户截图），
-    // 单独走一次翻译引擎链，只翻这一句，又准又不会混进标签
+    // 12-21 用户：直接用通用翻译，不再让大模型按 Anima 写法加工（加工了就会自作主张，修不完）。
+    // 走翻译设置里的引擎链，和其他页面的翻译一样
+    const src = input.value.trim()
+    const r = await translateChain(withLibraryTerms(src), 'en')
+    if (id !== runId) return
+    const en = r.text.trim()
+    translatedFrom.value = src
+    result.value = { tags: '', literal: en, text: en, zh: '', literalZh: '', engine: r.engine, mode: 'plain' }
+    // 中文回译：再翻回中文，用来核对意思有没有走样
     const cur = result.value
-    void Promise.all([
-      cur.text ? translateChain(cur.text, 'zh').then(x => x.text.trim()).catch(() => '') : Promise.resolve(''),
-      cur.literal ? translateChain(cur.literal, 'zh').then(x => x.text.trim()).catch(() => '') : Promise.resolve(''),
-    ]).then(([z, lz]) => { if (result.value === cur) { cur.zh = z; cur.literalZh = lz } })
+    void translateChain(en, 'zh').then(x => x.text.trim()).catch(() => '')
+      .then((z) => { if (result.value === cur) { cur.zh = z; cur.literalZh = z } })
   }
   catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    if (id === runId) error.value = e instanceof Error ? e.message : String(e)
   }
   finally {
-    busy.value = false
+    if (id === runId) busy.value = false
   }
 }
 
@@ -174,9 +207,15 @@ onMounted(() => { (inputEl.value?.$el as HTMLTextAreaElement | undefined)?.focus
         @keydown.enter="onEnter" />
       <div class="flex items-center gap-2 flex-wrap">
         <!-- 12-20：翻译在左、嵌入在右 -->
-        <Button size="lg" class="px-4!" :disabled="busy || !input.trim()" @click="run">
-          <span class="size-3.5" :class="busy ? 'icon-[lucide--loader-circle] animate-spin' : 'icon-[lucide--sparkles]'" />
-          {{ busy ? t('prompt.animaBusy') : hasAi ? t('prompt.animaRun') : t('prompt.animaTranslate') }}
+        <!-- 翻译中这个按钮变成「中止」 -->
+        <Button v-if="busy" variant="outline" size="lg" class="px-4!" @click="stop">
+          <span class="icon-[lucide--square] size-3.5" />{{ t('prompt.animaStop') }}
+        </Button>
+        <Button v-else size="lg" class="px-4!" :disabled="!input.trim()" @click="run">
+          <span class="icon-[lucide--sparkles] size-3.5" />{{ t('prompt.animaTranslate') }}
+        </Button>
+        <Button variant="outline" size="lg" class="px-4!" :disabled="!input && !result" @click="clearAll">
+          <span class="icon-[lucide--eraser] size-4" />{{ t('prompt.clear') }}
         </Button>
         <span class="flex-1" />
         <Button v-if="result && currentText && tab !== 'tags'" variant="outline" size="lg" class="embed-btn px-4!" :class="{ 'embed-on': isEmbedded(tab) }" @click="toggleEmbed(tab)">

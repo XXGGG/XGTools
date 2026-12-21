@@ -998,6 +998,7 @@ export const en: Messages = {
     anima_turbo: 'Turbo',
     animaWithPicked: 'Include {n} picked tags',
     animaRun: 'Translate',
+    animaStop: 'Stop',
     animaBusy: 'Translating…',
     animaTags: 'As tags',
     animaText: 'Polished translation',
