@@ -312,6 +312,7 @@ pub fn run() {
             translate_commands::sync_source_edit,
             translate_commands::ai_complete,
             translate_commands::ollama_call,
+            translate_commands::gpu_vram,
             // 截图识字语言包
             ocr_packs::ocr_packs_list,
             ocr_packs::ocr_pack_install,

@@ -67,6 +67,49 @@ export type ChainResult = { text: string; detected: string | null; engine: strin
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
+/*
+  本机模型翻译前看显存（12-23 用户要的）：显卡被 ComfyUI 之类占着时，别再让 Ollama 往里塞模型，
+  直接跳过本机模型，交给链里的下一个引擎。
+  - 模型已经在显存里（Ollama /api/ps 列着）→ 照用，不会再多占
+  - 没在显存里 → 要的显存按模型文件大小 + 1GB（上下文）估，空闲不够就跳过
+  - 查不到显卡（没 N 卡）或不是 Ollama（LM Studio 等没有这两个接口）→ 不拦
+  截图翻译一批块会并行调好几次，结果缓存 5 秒，免得反复起 nvidia-smi
+*/
+const vramCache = new Map<string, { at: number, why: string | null }>()
+async function localModelBlocked(c: AiConfig): Promise<string | null> {
+  const key = `${c.api_url}|${c.model}`
+  const hit = vramCache.get(key)
+  if (hit && Date.now() - hit.at < 5000) return hit.why
+  const why = await checkLocalVram(c).catch(() => null)
+  vramCache.set(key, { at: Date.now(), why })
+  return why
+}
+async function checkLocalVram(c: AiConfig): Promise<string | null> {
+  const vram = await invoke<[number, number] | null>('gpu_vram').catch(() => null)
+  if (!vram) return null
+  const [used, total] = vram
+  const free = total - used
+  let base: string
+  try { base = new URL(c.api_url).origin }
+  catch { return null }
+  const model = (c.model || '').trim()
+  type OllamaModel = { name?: string, model?: string, size?: number }
+  const call = async (path: string) => {
+    const [status, body] = await invoke<[number, { models?: OllamaModel[] }]>('ollama_call', { url: base, path, body: null })
+    return status === 200 && Array.isArray(body?.models) ? body.models : null
+  }
+  const same = (m: OllamaModel) => !!model && (m.name === model || m.model === model)
+  const loaded = await call('/api/ps')
+  if (!loaded) return null // 不是 Ollama
+  if (loaded.some(same)) return null // 已经在显存里了
+  const size = (await call('/api/tags'))?.find(same)?.size
+  if (!size) return null
+  const needMb = Math.round(size / 1048576) + 1024
+  if (free >= needMb) return null
+  const gb = (mb: number) => (mb / 1024).toFixed(1)
+  return `显存被占着（空闲 ${gb(free)}GB，模型要约 ${gb(needMb)}GB），跳过本机模型`
+}
+
 /** 用指定引擎翻一段。抛错 = 这个引擎这次不行,链会跳到下一个 */
 export async function translateWith(
   engine: string, text: string, target: 'zh' | 'en', aiConfigs: Record<string, AiConfig>,
@@ -79,6 +122,11 @@ export async function translateWith(
   if (meta.kind === 'ai') {
     const c = aiConfigs[engine]
     if (!c?.api_key) throw new Error('没配 API Key')
+    // 本机模型：显存不够就跳过这个引擎，链会接着试下一个
+    if (isFreeToRace(engine, aiConfigs)) {
+      const why = await localModelBlocked(c)
+      if (why) throw new Error(why)
+    }
     // 本机模型开不开思考看「设置 → 大模型 → 翻译」（默认关）；云端引擎不认这个，后端只对本机地址用它
     ai_config = { api_key: c.api_key, api_url: c.api_url || null, model: c.model || null, think: await thinkFor('translate') }
   }

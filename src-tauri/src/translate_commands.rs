@@ -567,6 +567,32 @@ pub async fn ollama_call(
     Ok((status, json))
 }
 
+/// 显卡显存（MB）：返回空闲最多的那张卡的 (已用, 总量)。
+///
+/// 翻译走本机模型前先看一眼：显存被 ComfyUI 这类占满时，再让 Ollama 把模型塞进去，
+/// 要么挤爆、要么退到内存里慢得没法用（12-23 用户要的）。
+/// 靠 nvidia-smi 查；没有 N 卡 / 没装驱动就返回空，前端当「不知道」处理，不拦。
+#[tauri::command]
+pub async fn gpu_vram() -> Option<(u64, u64)> {
+    let mut cmd = tokio::process::Command::new("nvidia-smi");
+    cmd.args(["--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    let out = tokio::time::timeout(std::time::Duration::from_secs(3), cmd.output()).await.ok()?.ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split(',').map(|x| x.trim().parse::<u64>().ok());
+            Some((it.next()??, it.next()??))
+        })
+        .max_by_key(|(used, total)| total.saturating_sub(*used))
+}
+
 // ─── 译文手改后,让原文跟着改 ─────────────────────────
 
 const SYNC_EDIT_SYSTEM_PROMPT: &str = r#"You keep a source text and its translation consistent.
