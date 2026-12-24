@@ -149,6 +149,7 @@ src-tauri/src/
 [window-vibrancy](https://github.com/tauri-apps/window-vibrancy)
 **Offline translation** — [Bergamot](https://browser.mt) with Mozilla's translation models
 **Prompt tags** — tag names follow [Danbooru](https://danbooru.donmai.us)
+**Pointers** — the arrow is redrawn after 守拙 Shouzhuo's cursor library (MIT)
 
 The app icon is a pocket, drawn from scratch — the *idea* comes from Doraemon's
 4D pocket (四次元ポケット), the bag he pulls every gadget out of. Fitting for a toolbox.

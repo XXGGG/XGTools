@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsTrigger } from '@/components/ui/tabs'
 import TitleBarTabs from '@/components/TitleBarTabs.vue'
 import DesktopTab from '@/components/dock/DesktopTab.vue'
+import CursorTab from '@/components/dock/CursorTab.vue'
 import PaletteSettings from '@/views/Palette.vue'
 import FolderIconMaker from '@/dock/FolderIconMaker.vue'
 import { Slider } from '@/components/ui/slider'
@@ -27,6 +28,8 @@ import { syncAllShortcuts, displayShortcut } from '@/lib/shortcuts'
 import { useI18n } from '@/i18n'
 
 const { t } = useI18n()
+/** 鼠标指针那一页只有 Windows 有：macOS 不让软件换系统指针 */
+const IS_MAC = navigator.platform.toLowerCase().includes('mac')
 
 interface StartMenuEntry {
   name: string
@@ -51,9 +54,9 @@ interface Settings {
 }
 
 // --- State ---
-const currentTab = ref<'general' | 'apps' | 'icons' | 'folder' | 'desktop' | 'palette'>('general')
+const currentTab = ref<'general' | 'apps' | 'icons' | 'folder' | 'desktop' | 'cursor' | 'palette'>('general')
 /**
- * 顶部只有四类：启动台 / 文件夹图标 / 桌面 / 命令面板。
+ * 顶部只有五类：启动台 / 文件夹图标 / 桌面 / 鼠标指针 / 命令面板。
  * 启动台自己的三页（通用设置、应用管理、图标管理）放在左边的侧栏里切，顶部选「启动台」时回到上次看的那一页。
  */
 const LAUNCHER_PAGES = ['general', 'apps', 'icons'] as const
@@ -573,6 +576,7 @@ async function saveIconName(id: string) {
         <TabsTrigger value="launcher" class="h-full px-4 rounded-[10px] hover:text-foreground">{{ t('dock.tabLauncher') }}</TabsTrigger>
         <TabsTrigger value="folder" class="h-full px-4 rounded-[10px] hover:text-foreground">{{ t('dock.tabFolder') }}</TabsTrigger>
         <TabsTrigger value="desktop" class="h-full px-4 rounded-[10px] hover:text-foreground">{{ t('dock.tabDesktop') }}</TabsTrigger>
+        <TabsTrigger v-if="!IS_MAC" value="cursor" class="h-full px-4 rounded-[10px] hover:text-foreground">{{ t('dock.tabCursor') }}</TabsTrigger>
         <TabsTrigger value="palette" class="h-full px-4 rounded-[10px] hover:text-foreground">{{ t('nav.palette') }}</TabsTrigger>
       </TitleBarTabs>
     </Tabs>
@@ -815,6 +819,7 @@ async function saveIconName(id: string) {
     <!-- ==================== FOLDER ICON TAB ==================== -->
     <FolderIconMaker v-if="currentTab === 'folder'" />
     <DesktopTab v-if="currentTab === 'desktop'" />
+    <CursorTab v-if="currentTab === 'cursor'" />
     <div v-if="currentTab === 'palette'" class="flex-1 overflow-y-auto max-w-2xl mx-auto w-full"><PaletteSettings /></div>
 
     <!-- ==================== ICONS TAB ==================== -->

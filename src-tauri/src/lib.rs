@@ -1,5 +1,6 @@
 mod dock_commands;
 mod system_theme;
+mod cursor_commands;
 mod desktop_commands;
 mod folder_icon_commands;
 mod screenshot_commands;
@@ -220,6 +221,9 @@ pub fn run() {
             desktop_commands::file_icon,
             system_theme::system_theme_is_dark,
             system_theme::system_theme_set,
+            cursor_commands::cursor_status,
+            cursor_commands::cursor_apply,
+            cursor_commands::cursor_restore,
             window_effects::set_window_effect,
             window_effects::set_window_corners,
             // 托盘菜单(自绘窗口,不是系统原生菜单 —— 见 tray.rs 顶部)

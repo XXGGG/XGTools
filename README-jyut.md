@@ -141,6 +141,7 @@ src-tauri/src/
 [window-vibrancy](https://github.com/tauri-apps/window-vibrancy)
 **離線翻譯** —— [Bergamot](https://browser.mt) 同 Mozilla 嘅翻譯模型
 **提示詞標籤** —— 標籤名跟足 [Danbooru](https://danbooru.donmai.us)
+**滑鼠指標** —— 箭嘴嘅形狀跟守拙 Shouzhuo 嘅游標庫（MIT）重新描過
 
 程式圖示係一個口袋，由零開始畫 —— **諗頭**嚟自叮噹嘅四次元百寶袋，乜嘢法寶都係由入面掏出嚟。
 攞嚟做工具箱就啱晒。
