@@ -1,3 +1,6 @@
+// 几个项目共用的提示词词库，总词库在 XGTools。改完在项目里跑 pnpm words：版本号和修改时间自动更新，别的项目跟着换成一样的
+export const promptLib = { version: 1, updated: '2026-12-25 07:18', words: 3166, hash: '5b36c899' }
+
 export interface PromptTag {
   /** 中文标签 */
   label: string

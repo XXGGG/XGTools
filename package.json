@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "bump": "node scripts/bump.mjs",
+    "words": "node scripts/words.mjs",
     "fonts": "node scripts/gen-hand-font-css.mjs",
     "bergamot": "node scripts/copy-bergamot.mjs",
     "dist": "pnpm tauri build && node scripts/collect-installer.mjs",
