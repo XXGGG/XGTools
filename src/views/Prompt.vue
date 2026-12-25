@@ -198,8 +198,9 @@ function normalizeTagInput(raw: string, allTags: PromptTag[]): SelectedTag {
     return tag
   }
   const parts = splitTopLevel(inner)
-  const hits = parts.map(p => allTags.find(t => t.value.toLowerCase() === p.toLowerCase()) || null)
-  const value = parts.join(', ')
+  const hits = parts.map(p => allTags.find(t => tagKey(t.value) === tagKey(p)) || null)
+  // 名字里的括号没转义的，换成词库里转义好的写法，不然会被当成加权重
+  const value = parts.map((p, i) => hits[i]?.value.includes('\\(') ? hits[i]!.value : p).join(', ')
   const allHit = hits.every(Boolean)
   const tag: SelectedTag = {
     // 全部命中词库才拼中文；有未命中的先留原文，交给 translateUnknownTags 翻
@@ -636,7 +637,7 @@ async function translateUnknownTags(tags: SelectedTag[]) {
   const missing: { job: Job, idx: number }[] = []
   for (const t of todo) {
     const parts = t.sentence ? [t.value] : splitTopLevel(t.value)
-    const labels = parts.map(p => allTags.find(x => x.value.toLowerCase() === p.toLowerCase())?.label ?? null)
+    const labels = parts.map(p => allTags.find(x => tagKey(x.value) === tagKey(p))?.label ?? null)
     const job: Job = { value: t.value, parts, labels }
     jobs.push(job)
     labels.forEach((l, i) => { if (l === null) missing.push({ job, idx: i }) })
@@ -1012,6 +1013,9 @@ function findByZh(zh: string, allTags: PromptTag[]): PromptTag | null {
   if (exact) return exact
   const part = allTags.find(t => t.label.split(/[/／、()（）·]/).map(s => s.trim()).includes(q))
   if (part) return part
+  // 别的叫法：鲁夫 = 路飞
+  const other = allTags.find(t => PROMPT_SYNONYMS[t.value]?.includes(q))
+  if (other) return other
   if (q.length < 2) return null
   const contains = allTags.filter(t => t.label.includes(q)).sort((a, b) => a.label.length - b.label.length)
   return contains[0] ?? null
@@ -1116,7 +1120,7 @@ function catLayer(catName: string): Layer {
     case '信息': return 'info'
     case '构图': return 'comp'
     case '场景': return 'scene'
-    case '角色/职业': case '人物特性': case '人物外观': return 'head'
+    case '角色/职业': case '动漫角色': case '人物特性': case '人物外观': return 'head'
     case '人物表情': return 'expr'
     case '人物身材': return 'body'
     case '衣物': return 'cloth'
@@ -1153,7 +1157,7 @@ function isTranslatedTag(tag: SelectedTag): boolean {
   const allTags = promptData.value.flatMap(c => c.subcategories.flatMap(s => s.tags))
   const parsed = parseWeightedTag(tag.value)
   const inner = parsed ? parsed.inner : tag.value
-  return !allTags.some(t => t.value.toLowerCase() === inner.toLowerCase())
+  return !allTags.some(t => tagKey(t.value) === tagKey(inner))
 }
 
 // 判断是否为 LoRA 标签

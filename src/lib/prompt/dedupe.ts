@@ -9,9 +9,9 @@ export interface DedupeTag {
   disabled?: boolean
 }
 
-/** 归一化成比较用的 key：去首尾空格、内部连续空白压成一个、转小写 */
+/** 归一化成比较用的 key：去首尾空格、内部连续空白压成一个、转小写；nami \(one piece\) 和 nami (one piece) 算同一个 */
 export function tagKey(value: string): string {
-  return value.trim().replace(/\s+/g, ' ').toLowerCase()
+  return value.replace(/\\([()])/g, '$1').trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 /**
