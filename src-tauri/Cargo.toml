@@ -1,6 +1,6 @@
 [package]
 name = "xgtools"
-version = "0.17.11"
+version = "0.17.12"
 description = "A Tools"
 authors = ["xxg"]
 edition = "2021"
