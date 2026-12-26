@@ -13,6 +13,7 @@ import TitleBarTabs from '@/components/TitleBarTabs.vue'
 import DesktopTab from '@/components/dock/DesktopTab.vue'
 import CursorTab from '@/components/dock/CursorTab.vue'
 import PaletteSettings from '@/views/Palette.vue'
+import { dockTabWanted } from '@/lib/deskbar'
 import FolderIconMaker from '@/dock/FolderIconMaker.vue'
 import { Slider } from '@/components/ui/slider'
 import { Input } from '@/components/ui/input'
@@ -66,6 +67,8 @@ const topTab = computed({
   set: (v: string) => { currentTab.value = (v === 'launcher' ? lastLauncher.value : v) as typeof currentTab.value },
 })
 watch(currentTab, (v) => { if ((LAUNCHER_PAGES as readonly string[]).includes(v)) lastLauncher.value = v as typeof lastLauncher.value })
+// 从 Dock 栏上点「设置」过来的，直接停在桌面那一页
+watch(dockTabWanted, (v) => { if (v) { currentTab.value = v as typeof currentTab.value; dockTabWanted.value = '' } }, { immediate: true })
 const apps = ref<AppEntry[]>([])
 const dockEnabled = ref(false)
 const settingsLoaded = ref(false)

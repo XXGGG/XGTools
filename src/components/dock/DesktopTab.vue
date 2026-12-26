@@ -1,14 +1,18 @@
 <script setup lang="ts">
 /**
- * 启动台 → 桌面：按时间自动切系统深浅色（lib/autoTheme.ts）、隐藏桌面图标、桌面格子（lib/fences.ts）。
+ * 多功能 → 桌面：按时间自动切系统深浅色（lib/autoTheme.ts）、Dock 栏（lib/deskbar.ts）、隐藏桌面图标、桌面格子（lib/fences.ts）。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { Switch } from '@/components/ui/switch'
 import TimePicker from '@/components/TimePicker.vue'
+import DeskbarCard from './DeskbarCard.vue'
 import { AUTO_THEME_DEFAULTS, loadAutoTheme, saveAutoTheme, type AutoTheme } from '@/lib/autoTheme'
 import { addFence, fencesShown, loadFences, removeFence, setFencesShown, updateFence, type Fence } from '@/lib/fences'
 import { listen } from '@tauri-apps/api/event'
+
+/** Mac 自带 Dock，那张卡只在 Windows 上有 */
+const IS_MAC = navigator.platform.toLowerCase().includes('mac')
 
 const theme = ref<AutoTheme>({ ...AUTO_THEME_DEFAULTS })
 const isDark = ref(false)
@@ -94,6 +98,8 @@ onBeforeUnmount(() => off?.())
         </label>
       </div>
     </div>
+
+    <DeskbarCard v-if="!IS_MAC" />
 
     <div class="p-4 border rounded-lg space-y-3">
       <div class="flex items-center justify-between">

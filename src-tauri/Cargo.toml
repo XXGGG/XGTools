@@ -68,12 +68,14 @@ tauri-plugin-updater = "~2.9"
 # 而 dshow 只认录音设备），只能自己走 WASAPI 的回环采集。详见 audio_loopback.rs
 wasapi = "0.24"
 # winreg:字体库要读写「字体」那张注册表(HKCU 装给自己、HKLM 看系统里有什么),见 font_commands.rs
-winapi = { version = "0.3", features = ["shellapi", "winuser", "wingdi", "combaseapi", "objbase", "commoncontrols", "shobjidl_core", "libloaderapi", "unknwnbase", "minwinbase", "wtypesbase", "objidl", "winreg"] }
+winapi = { version = "0.3", features = ["shellapi", "winuser", "wingdi", "combaseapi", "objbase", "commoncontrols", "shobjidl_core", "libloaderapi", "unknwnbase", "minwinbase", "wtypesbase", "objidl", "winreg", "tlhelp32", "handleapi", "processthreadsapi", "winbase"] }
 lnk = "0.5"
 window-vibrancy = "0.5"
 # Win32_System_Com / _Variant / _Ole:查 Windows 索引要走 ADO 的晚绑定调用
 # (Search.CollatorDSO 这个 OLE DB 提供程序),见 file_search_commands.rs
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Ole", "Win32_System_SystemInformation"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Ole", "Win32_System_SystemInformation", "System", "UI_Composition", "UI_Composition_Desktop", "Win32_System_WinRT", "Win32_System_WinRT_Composition"] }
+# Dock 栏亚克力底板的坐标类型(见 deskbar_glass.rs),windows 0.61 自己就带着它
+windows-numerics = "0.2"
 uiautomation = "0.24"
 clipboard-win = "5"
 

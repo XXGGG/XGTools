@@ -2,6 +2,9 @@ mod dock_commands;
 mod system_theme;
 mod cursor_commands;
 mod desktop_commands;
+mod deskbar;
+#[cfg(windows)]
+mod deskbar_glass;
 mod folder_icon_commands;
 mod screenshot_commands;
 mod ocr_commands;
@@ -219,6 +222,18 @@ pub fn run() {
             desktop_commands::desktop_icons_set,
             desktop_commands::shell_open_path,
             desktop_commands::file_icon,
+            // 桌面底部的 Dock 栏
+            taskbar_icon::taskbar_is_light,
+            deskbar::deskbar_start,
+            deskbar::deskbar_zone,
+            deskbar::deskbar_targets,
+            deskbar::deskbar_folder,
+            #[cfg(windows)]
+            deskbar_glass::deskbar_glass,
+            deskbar::deskbar_peek,
+            deskbar::deskbar_backdrop,
+            deskbar::deskbar_open,
+            deskbar::deskbar_site,
             system_theme::system_theme_is_dark,
             system_theme::system_theme_set,
             cursor_commands::cursor_status,

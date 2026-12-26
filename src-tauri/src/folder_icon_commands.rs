@@ -162,7 +162,7 @@ fn refresh_shell(dir: &Path) {
 }
 
 /// desktop.ini 可能是 UTF-16(带 BOM)、UTF-8,老的还有 GBK
-fn read_ini(path: &Path) -> String {
+pub(crate) fn read_ini(path: &Path) -> String {
     let Ok(bytes) = fs::read(path) else { return String::new() };
     if bytes.starts_with(&[0xFF, 0xFE]) {
         let u: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
